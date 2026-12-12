@@ -1,0 +1,86 @@
+import AppKit
+import CoreGraphics
+import Darwin
+import IOKit
+import IOKit.ps
+import SystemConfiguration
+
+/// Stateless helpers that read power, lid, display and sharing state.
+enum SystemMonitor {
+    struct Battery: Equatable {
+        var level: Int
+        var onBattery: Bool
+    }
+
+    static func battery() -> Battery? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+        else { return nil }
+        for source in list {
+            guard let d = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                  d["Type"] as? String == "InternalBattery",
+                  let current = d["Current Capacity"] as? Int,
+                  let max = d["Max Capacity"] as? Int, max > 0
+            else { continue }
+            let state = d["Power Source State"] as? String
+            return Battery(level: Int((Double(current) / Double(max) * 100).rounded()),
+                           onBattery: state == "Battery Power")
+        }
+        return nil
+    }
+
+    /// `nil` on Macs without a lid.
+    static func isLidClosed() -> Bool? {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return nil }
+        defer { IOObjectRelease(root) }
+        guard let value = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString,
+                                                          kCFAllocatorDefault, 0)?.takeRetainedValue()
+        else { return nil }
+        return (value as? Bool) ?? false
+    }
+
+    /// Online displays that are neither built in nor in `excluding`.
+    static func externalDisplayCount(excluding: Set<CGDirectDisplayID>) -> Int {
+        var count: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetOnlineDisplayList(count, &ids, &count)
+        return ids.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 && !excluding.contains($0) }.count
+    }
+
+    static func localHostName() -> String? {
+        guard let name = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
+        return "\(name).local"
+    }
+
+    /// Whether something accepts TCP connections on localhost:port.
+    static func isListening(port: UInt16) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let result = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return result == 0
+    }
+
+    static func openSharingSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    static func openDisplaySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
