@@ -117,11 +117,12 @@ struct PressableStyle: ButtonStyle {
 /// Small status dot with label.
 struct StatusDot: View {
     let isOn: Bool
+    var color: Color = .green
     var body: some View {
         Circle()
-            .fill(isOn ? Color.green : Color.secondary.opacity(0.5))
+            .fill(isOn ? color : Color.secondary.opacity(0.5))
             .frame(width: 7, height: 7)
-            .shadow(color: isOn ? .green.opacity(0.6) : .clear, radius: 3)
+            .shadow(color: isOn ? color.opacity(0.6) : .clear, radius: 3)
     }
 }
 

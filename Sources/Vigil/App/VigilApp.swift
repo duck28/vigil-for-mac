@@ -10,8 +10,8 @@ struct VigilApp: App {
             MenuPanel()
                 .environment(state)
         } label: {
-            Image(systemName: state.isActive ? "cup.and.heat.waves.fill" : "cup.and.saucer")
-                .accessibilityLabel(state.isActive ? "Vigil: awake" : "Vigil")
+            Image(systemName: state.isHolding ? "cup.and.heat.waves.fill" : "cup.and.saucer")
+                .accessibilityLabel(state.isHolding ? "Vigil: awake" : state.isPausedOnBattery ? "Vigil: paused on battery" : "Vigil")
         }
         .menuBarExtraStyle(.window)
 

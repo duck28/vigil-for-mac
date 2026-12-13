@@ -17,6 +17,8 @@ final class Preferences {
     var startSessionAtLaunch: Bool = value("startSessionAtLaunch", false) { didSet { Self.d.set(startSessionAtLaunch, forKey: "startSessionAtLaunch") } }
 
     // Battery
+    /// Only keep the Mac awake while it's on a power adapter; pause on battery.
+    var onlyOnPower: Bool = value("onlyOnPower", true) { didSet { Self.d.set(onlyOnPower, forKey: "onlyOnPower") } }
     var endOnLowBattery: Bool = value("endOnLowBattery", true) { didSet { Self.d.set(endOnLowBattery, forKey: "endOnLowBattery") } }
     var lowBatteryThreshold: Int = value("lowBatteryThreshold", 15) { didSet { Self.d.set(lowBatteryThreshold, forKey: "lowBatteryThreshold") } }
 

@@ -40,8 +40,15 @@ private struct GeneralPane: View {
 
             if state.battery != nil {
                 Section {
-                    Toggle("End session on low battery", isOn: $prefs.endOnLowBattery)
-                    if prefs.endOnLowBattery {
+                    Toggle(isOn: $prefs.onlyOnPower) {
+                        Text("Only keep awake on power adapter")
+                        Text("On battery, sessions pause and your Mac sleeps normally — including with the lid closed. They resume when you plug back in.")
+                    }
+                    .onChange(of: prefs.onlyOnPower) { state.powerPreferenceChanged() }
+                    if !prefs.onlyOnPower {
+                        Toggle("End session on low battery", isOn: $prefs.endOnLowBattery)
+                    }
+                    if !prefs.onlyOnPower && prefs.endOnLowBattery {
                         LabeledContent("Threshold") {
                             HStack {
                                 Slider(value: Binding(
@@ -196,6 +203,11 @@ private struct ClosedLidPane: View {
                         }
                         .disabled(state.lid.isBusy)
                     }
+                }
+                if !state.lid.helperInstalled && state.prefs.onlyOnPower && state.battery != nil {
+                    Label("Recommended: when you unplug with the lid closed, macOS would ask for your password to restore sleep — which nobody can answer. The helper lets Vigil do it on its own.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
                 if let message {
                     Text(message).font(.caption).foregroundStyle(.red)

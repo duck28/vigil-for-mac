@@ -56,6 +56,20 @@ enum DevTools {
         log("automatic mode: lid closed \(SystemMonitor.isLidClosed().map { "\($0)" } ?? "n/a"), other displays \(external) -> virtual display active: \(state.display.isActive)")
         state.setDisplayMode(.off)
 
+        // On-power-only policy: pause on battery, resume on power.
+        let savedOnlyOnPower = state.prefs.onlyOnPower
+        state.prefs.onlyOnPower = true
+        state.simulatedBattery = .init(level: 80, onBattery: true)
+        state.tick()
+        let onBattery = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])
+        log("on battery: paused \(state.isPausedOnBattery), assertion held \(onBattery.output.contains("Vigil keep-awake session"))")
+        state.simulatedBattery = .init(level: 80, onBattery: false)
+        state.tick()
+        let onPower = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])
+        log("on power: paused \(state.isPausedOnBattery), assertion held \(onPower.output.contains("Vigil keep-awake session"))")
+        state.simulatedBattery = nil
+        state.prefs.onlyOnPower = savedOnlyOnPower
+
         state.stop()
         let after = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])
         log("assertion released: \(!after.output.contains("Vigil keep-awake session"))")

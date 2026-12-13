@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.ps
 import Observation
 import ServiceManagement
 
@@ -35,7 +36,20 @@ final class AppState {
     @ObservationIgnored private var headlessChecks = 0
     @ObservationIgnored private var displayCreateFailed = false
 
+    @ObservationIgnored private var closedLidApplied = false
+    @ObservationIgnored private var powerSource: CFRunLoopSource?
+    /// Test hook: overrides the real battery reading.
+    @ObservationIgnored var simulatedBattery: SystemMonitor.Battery?
+
     var hasLid: Bool { lidClosed != nil }
+
+    /// A session is running but on hold because the Mac is on battery.
+    var isPausedOnBattery: Bool {
+        isActive && prefs.onlyOnPower && (battery?.onBattery ?? false)
+    }
+
+    /// The Mac is actually being kept awake right now.
+    var isHolding: Bool { isActive && !isPausedOnBattery }
 
     // MARK: Lifecycle
 
@@ -50,6 +64,11 @@ final class AppState {
         monitorTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
             Task { @MainActor in AppState.shared.tick() }
         }
+        // React to plugging in / unplugging immediately rather than on the next tick.
+        powerSource = IOPSNotificationCreateRunLoopSource({ _ in
+            Task { @MainActor in AppState.shared.tick() }
+        }, nil)?.takeRetainedValue()
+        if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .defaultMode) }
         tick()
         refreshRemoteAccess()
     }
@@ -64,27 +83,23 @@ final class AppState {
 
     /// Starts (or restarts) a session. `minutes == 0` means indefinitely.
     func start(minutes: Int) {
-        guard acquireAssertion() else {
-            notice = "macOS refused the keep-awake request."
-            return
-        }
+        battery = simulatedBattery ?? SystemMonitor.battery()
         isActive = true
         sessionStart = .now
         sessionMinutes = minutes
         sessionEnd = minutes > 0 ? Date.now.addingTimeInterval(TimeInterval(minutes * 60)) : nil
         scheduleExpiry()
-        if prefs.closedLidEnabled { applyClosedLid(true) }
+        reconcilePower()
     }
 
     func stop() {
-        assertion = nil
         expiryTimer?.invalidate()
         expiryTimer = nil
         isActive = false
         sessionStart = nil
         sessionEnd = nil
         sessionMinutes = nil
-        if prefs.closedLidEnabled { applyClosedLid(false) }
+        reconcilePower()
     }
 
     func toggle() {
@@ -93,7 +108,28 @@ final class AppState {
 
     /// Re-applies the assertion type after the display-sleep preference changes.
     func displaySleepPreferenceChanged() {
-        if isActive { _ = acquireAssertion() }
+        if assertion != nil { _ = acquireAssertion() }
+    }
+
+    func powerPreferenceChanged() { reconcilePower() }
+
+    /// Applies the keep-awake assertion and closed-lid mode for the current state:
+    /// held while a session runs, released while paused on battery or when stopped.
+    private func reconcilePower() {
+        let hold = isHolding
+        if hold && assertion == nil && !acquireAssertion() {
+            notice = "macOS refused the keep-awake request."
+            stop()
+            return
+        }
+        if !hold { assertion = nil }
+
+        let wantClosedLid = hold && prefs.closedLidEnabled
+        if wantClosedLid != closedLidApplied && !lid.isBusy {
+            closedLidApplied = wantClosedLid
+            // Unplugged with the lid already shut: once sleep is allowed again, actually sleep.
+            applyClosedLid(wantClosedLid, sleepIfLidClosed: !wantClosedLid && isPausedOnBattery)
+        }
     }
 
     private func acquireAssertion() -> Bool {
@@ -119,22 +155,25 @@ final class AppState {
         prefs.closedLidEnabled = enabled
         if enabled && !isActive {
             start(minutes: prefs.defaultMinutes) // closed-lid mode only makes sense while awake
-        } else if isActive {
-            applyClosedLid(enabled)
+        } else {
+            reconcilePower()
         }
     }
 
-    private func applyClosedLid(_ disabled: Bool) {
+    private func applyClosedLid(_ disabled: Bool, sleepIfLidClosed: Bool = false) {
         Task {
             switch await lid.setSleepDisabled(disabled) {
             case nil:
-                break
+                if sleepIfLidClosed && SystemMonitor.isLidClosed() == true {
+                    _ = await Shell.run("/usr/bin/pmset", ["sleepnow"])
+                }
             case .cancelled:
-                if disabled { prefs.closedLidEnabled = false }
+                if disabled { prefs.closedLidEnabled = false; closedLidApplied = false }
             case .failed(let message):
-                if disabled { prefs.closedLidEnabled = false }
+                if disabled { prefs.closedLidEnabled = false; closedLidApplied = false }
                 notice = message.isEmpty ? "Couldn't change closed-lid mode." : message
             }
+            reconcilePower() // pick up anything that changed while we were busy
         }
     }
 
@@ -196,17 +235,19 @@ final class AppState {
 
     // MARK: Monitoring
 
-    private func tick() {
-        battery = SystemMonitor.battery()
+    func tick() {
+        battery = simulatedBattery ?? SystemMonitor.battery()
         lidClosed = SystemMonitor.isLidClosed()
 
         if let end = sessionEnd, Date.now >= end { stop() }
 
-        if isActive, prefs.endOnLowBattery, let battery, battery.onBattery,
+        if isActive, !prefs.onlyOnPower, prefs.endOnLowBattery, let battery, battery.onBattery,
            battery.level <= prefs.lowBatteryThreshold {
             stop()
             notice = "Session ended: battery at \(battery.level)%."
         }
+
+        reconcilePower()
 
         enforceDisplayMode()
     }

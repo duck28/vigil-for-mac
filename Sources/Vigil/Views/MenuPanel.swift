@@ -37,8 +37,8 @@ private struct Header: View {
                 .font(.system(size: 15, weight: .semibold))
             Spacer()
             HStack(spacing: 5) {
-                StatusDot(isOn: state.isActive)
-                Text(state.isActive ? "Awake" : "Idle")
+                StatusDot(isOn: state.isActive, color: state.isPausedOnBattery ? .orange : .green)
+                Text(state.isPausedOnBattery ? "Paused" : state.isActive ? "Awake" : "Idle")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -63,7 +63,7 @@ private struct SessionCard: View {
         Card(padding: 14) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 14) {
-                    PowerButton(isOn: state.isActive) {
+                    PowerButton(isOn: state.isActive, isPaused: state.isPausedOnBattery) {
                         withAnimation(.snappy) { state.toggle() }
                     }
                     VStack(alignment: .leading, spacing: 3) {
@@ -127,6 +127,7 @@ private struct SessionCard: View {
 
     private func statusText(now: Date) -> String {
         guard state.isActive else { return "Your Mac sleeps normally" }
+        if state.isPausedOnBattery { return "Paused on battery · resumes on power" }
         guard let end = state.sessionEnd else {
             let since = state.sessionStart.map { Format.clock(now.timeIntervalSince($0)) } ?? ""
             return "Indefinitely · \(since)"
@@ -137,17 +138,20 @@ private struct SessionCard: View {
 
 private struct PowerButton: View {
     let isOn: Bool
+    var isPaused = false
     let action: () -> Void
     private let _hovering = State<Bool>(initialValue: false)
     private var hovering: Bool { get { _hovering.wrappedValue } nonmutating set { _hovering.wrappedValue = newValue } }
+
+    private var tint: Color { isPaused ? .orange : .accentColor }
 
     var body: some View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .fill(isOn ? AnyShapeStyle(Color.accentColor.gradient)
+                    .fill(isOn ? AnyShapeStyle(tint.gradient)
                                : AnyShapeStyle(Color.primary.opacity(hovering ? 0.13 : 0.09)))
-                    .shadow(color: isOn ? Color.accentColor.opacity(0.45) : .clear, radius: 10, y: 2)
+                    .shadow(color: isOn ? tint.opacity(0.45) : .clear, radius: 10, y: 2)
                 Image(systemName: "power")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(isOn ? Color.white : Color.primary.opacity(0.7))
@@ -185,6 +189,7 @@ private struct ClosedLidTile: View {
     private func subtitle(on: Bool) -> String {
         if state.lid.isBusy { return "Authorizing…" }
         guard on else { return "Off" }
+        if state.isPausedOnBattery { return "Paused on battery" }
         return state.lid.sleepDisabled ? "Lid can close" : "With sessions"
     }
 }

@@ -38,6 +38,8 @@ final class ClosedLidController {
     /// Turns closed-lid mode on or off. Returns nil on success.
     @discardableResult
     func setSleepDisabled(_ disabled: Bool) async -> Failure? {
+        isBusy = true
+        defer { isBusy = false }
         await refresh()
         if sleepDisabled == disabled {
             if disabled == false { ownsDisableSleep = false }
@@ -45,9 +47,6 @@ final class ClosedLidController {
         }
         // Never turn off a setting someone else (e.g. another app) turned on.
         if !disabled && !ownsDisableSleep { return nil }
-
-        isBusy = true
-        defer { isBusy = false }
 
         let value = disabled ? "1" : "0"
         var result: Shell.Result
