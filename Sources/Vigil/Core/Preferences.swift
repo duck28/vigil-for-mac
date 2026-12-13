@@ -14,6 +14,7 @@ final class Preferences {
     /// Minutes; 0 means indefinitely.
     var defaultMinutes: Int = value("defaultMinutes", 0) { didSet { Self.d.set(defaultMinutes, forKey: "defaultMinutes") } }
     var allowDisplaySleep: Bool = value("allowDisplaySleep", false) { didSet { Self.d.set(allowDisplaySleep, forKey: "allowDisplaySleep") } }
+    var checkForUpdates: Bool = value("checkForUpdates", true) { didSet { Self.d.set(checkForUpdates, forKey: "checkForUpdates") } }
     var startSessionAtLaunch: Bool = value("startSessionAtLaunch", false) { didSet { Self.d.set(startSessionAtLaunch, forKey: "startSessionAtLaunch") } }
 
     // Battery

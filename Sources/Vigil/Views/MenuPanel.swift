@@ -11,6 +11,9 @@ struct MenuPanel: View {
                 ClosedLidTile()
                 VirtualDisplayTile()
             }
+            if let update = state.updates.availableUpdate {
+                UpdateBanner(update: update)
+            }
             if let notice = state.notice {
                 NoticeBanner(text: notice) { state.notice = nil }
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -319,7 +322,27 @@ private struct RemoteAccessCard: View {
     }
 }
 
-// MARK: - Notice & footer
+// MARK: - Update, notice & footer
+
+private struct UpdateBanner: View {
+    let update: UpdateChecker.Update
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(Color.accentColor)
+            Text("Vigil \(update.version) is available")
+                .font(.system(size: 11.5, weight: .medium))
+            Spacer(minLength: 0)
+            Button("Download") { NSWorkspace.shared.open(update.downloadURL) }
+                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.accentColor.opacity(0.12)))
+    }
+}
+
 
 private struct NoticeBanner: View {
     let text: String

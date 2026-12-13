@@ -1,5 +1,5 @@
 // Renders Vigil's app icon into an .iconset folder.
-// Usage: swift scripts/make-icon.swift <output.iconset>
+// Usage: swift scripts/generate-icon.swift <output.iconset>
 import AppKit
 
 let out = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "AppIcon.iconset")

@@ -12,6 +12,7 @@ final class AppState {
     let prefs = Preferences()
     let lid = ClosedLidController()
     let display = VirtualDisplayManager()
+    let updates = UpdateChecker()
 
     // Session
     private(set) var isActive = false
@@ -71,6 +72,7 @@ final class AppState {
         if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .defaultMode) }
         tick()
         refreshRemoteAccess()
+        updates.startAutomaticChecks(enabled: prefs.checkForUpdates)
     }
 
     func prepareForTermination() async {

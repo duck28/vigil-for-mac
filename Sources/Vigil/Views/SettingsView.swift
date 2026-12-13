@@ -233,6 +233,8 @@ private struct ClosedLidPane: View {
 // MARK: - About
 
 private struct AboutPane: View {
+    @Environment(AppState.self) private var state
+
     var body: some View {
         VStack(spacing: 10) {
             AppMark(size: 72)
@@ -247,8 +249,35 @@ private struct AboutPane: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 340)
-                .padding(.bottom, 22)
+
+            HStack(spacing: 10) {
+                Button("Check for Updates") { Task { await state.updates.check(userInitiated: true) } }
+                    .disabled(state.updates.state == .checking)
+                Link("Website", destination: URL(string: "https://vigil.rollando.dev")!)
+                Link("Source", destination: URL(string: "https://github.com/duck28/vigil-for-mac")!)
+            }
+            .padding(.top, 6)
+            Text(updateStatus)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Toggle("Check for updates automatically", isOn: Binding(
+                get: { state.prefs.checkForUpdates },
+                set: { state.prefs.checkForUpdates = $0; state.updates.startAutomaticChecks(enabled: $0) }
+            ))
+            .toggleStyle(.checkbox)
+            .font(.callout)
+            .padding(.bottom, 22)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var updateStatus: String {
+        switch state.updates.state {
+        case .idle: return " "
+        case .checking: return "Checking…"
+        case .upToDate: return "Vigil is up to date."
+        case .available(let u): return "Version \(u.version) is available."
+        case .failed(let message): return message
+        }
     }
 }
