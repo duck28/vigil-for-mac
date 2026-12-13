@@ -31,18 +31,30 @@ enum DevTools {
         log("session active: \(state.isActive), ends: \(state.sessionEnd.map { "\($0)" } ?? "never")")
         log("pmset lists Vigil assertion: \(assertions.output.contains("Vigil keep-awake session"))")
 
+        let savedMode = state.prefs.displayMode, savedHiDPI = state.prefs.displayHiDPI
+        defer { state.prefs.displayMode = savedMode; state.prefs.displayHiDPI = savedHiDPI }
+
         let before = displays()
         state.prefs.displayHiDPI = true
-        state.setVirtualDisplay(true)
+        state.setDisplayMode(.always)
         try? await Task.sleep(for: .seconds(2))
         let id = state.display.displayID ?? 0
         let mode = CGDisplayCopyDisplayMode(id)
         log("virtual display id: \(id), displays \(before) -> \(displays())")
         log("mode: \(mode?.width ?? 0)x\(mode?.height ?? 0) pts, \(mode?.pixelWidth ?? 0)x\(mode?.pixelHeight ?? 0) px")
-        state.setVirtualDisplay(false)
-        state.prefs.displayHiDPI = false
+        state.setDisplayMode(.off)
         try? await Task.sleep(for: .seconds(1))
         log("after destroy: displays \(displays())")
+
+        // Start from a connected display, then switch to Automatic: with another screen
+        // attached (or the lid open) it must be removed straight away.
+        state.setDisplayMode(.always)
+        try? await Task.sleep(for: .seconds(1))
+        state.setDisplayMode(.automatic)
+        try? await Task.sleep(for: .seconds(1))
+        let external = SystemMonitor.externalDisplayCount(excluding: [])
+        log("automatic mode: lid closed \(SystemMonitor.isLidClosed().map { "\($0)" } ?? "n/a"), other displays \(external) -> virtual display active: \(state.display.isActive)")
+        state.setDisplayMode(.off)
 
         state.stop()
         let after = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])

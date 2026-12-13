@@ -11,8 +11,6 @@ final class VirtualDisplayManager {
     private(set) var displayID: CGDirectDisplayID?
     private(set) var activePreset: DisplayPreset?
     private(set) var activeHiDPI = false
-    /// Created by the lid-close automation (and so removed again when the lid opens).
-    private(set) var createdAutomatically = false
 
     @ObservationIgnored private var display: CGVirtualDisplay?
 
@@ -23,7 +21,7 @@ final class VirtualDisplayManager {
         var errorDescription: String? { "macOS refused to create the virtual display." }
     }
 
-    func create(preset: DisplayPreset, hiDPI: Bool, refreshRate: Int, automatic: Bool) throws {
+    func create(preset: DisplayPreset, hiDPI: Bool, refreshRate: Int) throws {
         destroy()
 
         let scale = hiDPI ? 2 : 1
@@ -65,7 +63,6 @@ final class VirtualDisplayManager {
         displayID = display.displayID
         activePreset = preset
         activeHiDPI = hiDPI
-        createdAutomatically = automatic
 
         if hiDPI { selectHiDPIMode(for: preset, attempts: 10) }
     }
@@ -74,14 +71,12 @@ final class VirtualDisplayManager {
         display = nil // releasing the object removes the display
         displayID = nil
         activePreset = nil
-        createdAutomatically = false
     }
 
     private func handleTermination() {
         display = nil
         displayID = nil
         activePreset = nil
-        createdAutomatically = false
     }
 
     /// macOS defaults to the 1× mode; switch to the "looks like W×H" Retina mode once it's online.

@@ -32,6 +32,8 @@ final class AppState {
     @ObservationIgnored private var assertion: PowerAssertion?
     @ObservationIgnored private var expiryTimer: Timer?
     @ObservationIgnored private var monitorTimer: Timer?
+    @ObservationIgnored private var headlessChecks = 0
+    @ObservationIgnored private var displayCreateFailed = false
 
     var hasLid: Bool { lidClosed != nil }
 
@@ -138,20 +140,56 @@ final class AppState {
 
     // MARK: Virtual display
 
-    func setVirtualDisplay(_ on: Bool) {
-        if on { createDisplay(automatic: false) } else { display.destroy() }
+    func setDisplayMode(_ mode: VirtualDisplayMode) {
+        prefs.displayMode = mode
+        displayCreateFailed = false
+        headlessChecks = 0
+        enforceDisplayMode(settle: false)
     }
 
     /// Recreates a running display after resolution settings change.
     func displaySettingsChanged() {
-        if display.isActive { createDisplay(automatic: display.createdAutomatically) }
+        if display.isActive { createDisplay() }
     }
 
-    private func createDisplay(automatic: Bool) {
+    /// Whether the Mac currently has no screen of its own: lid closed (or a Mac without
+    /// a lid) and no display attached other than Vigil's.
+    private var isHeadless: Bool {
+        let own: Set<CGDirectDisplayID> = display.displayID.map { [$0] } ?? []
+        return (lidClosed ?? true) && SystemMonitor.externalDisplayCount(excluding: own) == 0
+    }
+
+    /// Brings the virtual display in line with the chosen mode. In Automatic mode it is
+    /// removed the moment another display appears or the lid opens, and only added once
+    /// the Mac has been headless for two consecutive checks (so a monitor that briefly
+    /// drops out while waking or switching inputs doesn't trigger it).
+    private func enforceDisplayMode(settle: Bool = true) {
+        switch prefs.displayMode {
+        case .off:
+            if display.isActive { display.destroy() }
+        case .always:
+            if !display.isActive && !displayCreateFailed { createDisplay() }
+        case .automatic:
+            if isHeadless {
+                headlessChecks += 1
+                if !display.isActive && !displayCreateFailed && (!settle || headlessChecks >= 2) {
+                    createDisplay()
+                }
+            } else {
+                headlessChecks = 0
+                displayCreateFailed = false
+                if display.isActive { display.destroy() }
+            }
+        }
+    }
+
+    private func createDisplay() {
         do {
             try display.create(preset: prefs.displayPreset, hiDPI: prefs.displayHiDPI,
-                               refreshRate: prefs.displayRefreshRate, automatic: automatic)
+                               refreshRate: prefs.displayRefreshRate)
+            displayCreateFailed = false
         } catch {
+            displayCreateFailed = true
             notice = error.localizedDescription
         }
     }
@@ -170,18 +208,7 @@ final class AppState {
             notice = "Session ended: battery at \(battery.level)%."
         }
 
-        // Lid-close automation for the virtual display.
-        if prefs.displayAutoOnLidClose, let closed = lidClosed {
-            if closed && !display.isActive {
-                let ownID: Set<CGDirectDisplayID> = display.displayID.map { [$0] } ?? []
-                let hasExternal = SystemMonitor.externalDisplayCount(excluding: ownID) > 0
-                if !(prefs.displayAutoOnlyWithoutExternal && hasExternal) {
-                    createDisplay(automatic: true)
-                }
-            } else if !closed && display.createdAutomatically {
-                display.destroy()
-            }
-        }
+        enforceDisplayMode()
     }
 
     func refreshRemoteAccess() {

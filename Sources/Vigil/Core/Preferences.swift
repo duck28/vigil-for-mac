@@ -27,11 +27,39 @@ final class Preferences {
     var displayPresetID: String = value("displayPresetID", DisplayPreset.default.id) { didSet { Self.d.set(displayPresetID, forKey: "displayPresetID") } }
     var displayHiDPI: Bool = value("displayHiDPI", false) { didSet { Self.d.set(displayHiDPI, forKey: "displayHiDPI") } }
     var displayRefreshRate: Int = value("displayRefreshRate", 60) { didSet { Self.d.set(displayRefreshRate, forKey: "displayRefreshRate") } }
-    var displayAutoOnLidClose: Bool = value("displayAutoOnLidClose", true) { didSet { Self.d.set(displayAutoOnLidClose, forKey: "displayAutoOnLidClose") } }
-    var displayAutoOnlyWithoutExternal: Bool = value("displayAutoOnlyWithoutExternal", true) { didSet { Self.d.set(displayAutoOnlyWithoutExternal, forKey: "displayAutoOnlyWithoutExternal") } }
+    var displayMode: VirtualDisplayMode = VirtualDisplayMode(rawValue: value("displayMode", "")) ?? .automatic {
+        didSet { Self.d.set(displayMode.rawValue, forKey: "displayMode") }
+    }
 
     var displayPreset: DisplayPreset {
         DisplayPreset.all.first { $0.id == displayPresetID } ?? .default
+    }
+}
+
+enum VirtualDisplayMode: String, CaseIterable, Identifiable {
+    /// Never connected.
+    case off
+    /// Connected only while the Mac is headless: lid closed (or no lid) and no other display attached.
+    case automatic
+    /// Always connected while Vigil runs.
+    case always
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .automatic: "Automatic"
+        case .always: "Always On"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .off: "Never connect a virtual display."
+        case .automatic: "Only when the lid is closed and no other display is connected."
+        case .always: "Keep it connected, even next to other displays."
+        }
     }
 }
 

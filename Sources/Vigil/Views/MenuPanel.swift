@@ -193,24 +193,29 @@ private struct VirtualDisplayTile: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
-        let on = state.display.isActive
+        let mode = state.prefs.displayMode
         ToggleTile(
             title: "Virtual Display",
             subtitle: subtitle,
-            systemName: on ? "display" : "rectangle.dashed",
-            isOn: on
+            systemName: state.display.isActive ? "display" : "rectangle.dashed",
+            isOn: mode != .off
         ) {
-            withAnimation(.snappy) { state.setVirtualDisplay(!on) }
+            // Tap switches between Off and Automatic; Always On lives in the context menu.
+            withAnimation(.snappy) { state.setDisplayMode(mode == .off ? .automatic : .off) }
         }
         .contextMenu { ResolutionMenuItems() }
-        .help("A software monitor for Screen Sharing when the lid is closed. Right-click for resolution.")
+        .help("Automatic: connects only when the lid is closed and no other display is attached. Right-click for more.")
     }
 
     private var subtitle: String {
         if let preset = state.display.activePreset {
-            return state.display.activeHiDPI ? "\(preset.width)×\(preset.height) · HiDPI" : "\(preset.width)×\(preset.height)"
+            return "\(preset.width)×\(preset.height)\(state.display.activeHiDPI ? " · HiDPI" : "")"
         }
-        return state.prefs.displayAutoOnLidClose ? "On lid close" : "Off"
+        switch state.prefs.displayMode {
+        case .off: return "Off"
+        case .automatic: return "Auto · standby"
+        case .always: return "Connecting…"
+        }
     }
 }
 
@@ -219,6 +224,13 @@ struct ResolutionMenuItems: View {
 
     var body: some View {
         @Bindable var prefs = state.prefs
+        Picker("Mode", selection: Binding(
+            get: { state.prefs.displayMode },
+            set: { state.setDisplayMode($0) }
+        )) {
+            ForEach(VirtualDisplayMode.allCases) { Text($0.title).tag($0) }
+        }
+        Divider()
         Picker("Resolution", selection: $prefs.displayPresetID) {
             ForEach(DisplayPreset.all) { Text("\($0.label)  ·  \($0.note)").tag($0.id) }
         }

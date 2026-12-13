@@ -85,17 +85,33 @@ private struct DisplayPane: View {
         @Bindable var prefs = state.prefs
         Form {
             Section {
+                Picker("Mode", selection: Binding(
+                    get: { state.prefs.displayMode },
+                    set: { state.setDisplayMode($0) }
+                )) {
+                    ForEach(VirtualDisplayMode.allCases) { mode in
+                        VStack(alignment: .leading) {
+                            Text(mode.title)
+                            Text(mode.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .tag(mode)
+                    }
+                }
+                .pickerStyle(.radioGroup)
                 LabeledContent("Status") {
                     HStack(spacing: 6) {
                         StatusDot(isOn: state.display.isActive)
-                        Text(state.display.isActive ? "Connected" : "Not connected")
-                            .foregroundStyle(.secondary)
-                        Button(state.display.isActive ? "Disconnect" : "Connect") {
-                            state.setVirtualDisplay(!state.display.isActive)
-                        }
-                        .controlSize(.small)
+                        Text(statusText).foregroundStyle(.secondary)
                     }
                 }
+            } header: {
+                Text("Virtual Display")
+            } footer: {
+                Text("Automatic mode gives Screen Sharing a screen when the Mac is closed and headless, and removes it the moment you open the lid or plug in a monitor. Pair it with Closed Lid mode.")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 Picker("Resolution", selection: $prefs.displayPresetID) {
                     ForEach(DisplayPreset.all) { preset in
                         Text("\(preset.label)  ·  \(preset.note)").tag(preset.id)
@@ -110,7 +126,7 @@ private struct DisplayPane: View {
                     Text("60 Hz").tag(60)
                 }
             } header: {
-                Text("Virtual Display")
+                Text("Resolution")
             } footer: {
                 Text("Changes apply immediately to a connected display.")
                     .foregroundStyle(.secondary)
@@ -118,24 +134,13 @@ private struct DisplayPane: View {
             .onChange(of: prefs.displayPresetID) { state.displaySettingsChanged() }
             .onChange(of: prefs.displayHiDPI) { state.displaySettingsChanged() }
             .onChange(of: prefs.displayRefreshRate) { state.displaySettingsChanged() }
-
-            if state.hasLid {
-                Section {
-                    Toggle(isOn: $prefs.displayAutoOnLidClose) {
-                        Text("Connect automatically when the lid closes")
-                        Text("Removed again when you open the lid, so it never gets in your way.")
-                    }
-                    Toggle("Only when no external display is connected", isOn: $prefs.displayAutoOnlyWithoutExternal)
-                        .disabled(!prefs.displayAutoOnLidClose)
-                } header: {
-                    Text("Automation")
-                } footer: {
-                    Text("Pair this with Closed Lid mode so the Mac stays awake when the lid closes.")
-                        .foregroundStyle(.secondary)
-                }
-            }
         }
         .formStyle(.grouped)
+    }
+
+    private var statusText: String {
+        if state.display.isActive { return "Connected" }
+        return state.prefs.displayMode == .automatic ? "Standing by — another screen is available" : "Not connected"
     }
 }
 
