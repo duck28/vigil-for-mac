@@ -5,5 +5,6 @@ work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 swiftc -module-cache-path "$work_dir/modules" \
     Sources/Vigil/Core/SleepPolicy.swift Sources/Vigil/Core/Preferences.swift \
-    Tests/VigilTests/SleepPolicyTests.swift -o "$work_dir/sleep-policy-tests"
+    Sources/Vigil/Core/ClamshellDisplayController.swift \
+    Tests/VigilTests/ClamshellDisplayTests.swift Tests/VigilTests/SleepPolicyTests.swift -o "$work_dir/sleep-policy-tests"
 "$work_dir/sleep-policy-tests"

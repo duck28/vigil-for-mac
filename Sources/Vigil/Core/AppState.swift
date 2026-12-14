@@ -12,6 +12,7 @@ final class AppState {
     let prefs = Preferences()
     let lid = ClosedLidController()
     let display = VirtualDisplayManager()
+    private let clamshellDisplay = ClamshellDisplayController()
     let updates = UpdateChecker()
     private let manageSystemSleep: Bool
 
@@ -75,6 +76,10 @@ final class AppState {
     // MARK: Lifecycle
 
     func launch() {
+        display.onTermination = { [weak self] in
+            self?.clamshellDisplay.restore()
+            self?.tick()
+        }
         recovering = true
         Task {
             let recovery = await lid.setSleepDisabled(false)
@@ -176,10 +181,13 @@ final class AppState {
     private func reconcilePower() {
         let current = policy
         if !current.shouldConnectVirtualDisplay || !lid.sleepDisabled || recovering {
-            display.destroy()
+            disconnectVirtualDisplay()
             displayCreateFailed = false
-        } else if !display.isActive && !displayCreateFailed {
-            createDisplay()
+        } else {
+            if !display.isActive && !displayCreateFailed { createDisplay() }
+            if !clamshellDisplay.reconcile(virtualDisplayID: display.displayID) {
+                notice = "macOS could not switch to the virtual display alone."
+            }
         }
 
         if current.shouldHoldAwake {
@@ -276,9 +284,16 @@ final class AppState {
 
     /// Recreates a running display after resolution settings change.
     func displaySettingsChanged() {
-        display.destroy()
+        disconnectVirtualDisplay()
         displayCreateFailed = false
         tick()
+    }
+
+    private func disconnectVirtualDisplay() {
+        if !clamshellDisplay.restore() {
+            notice = "Vigil could not restore the built-in display. Quit Vigil to reset its display configuration."
+        }
+        display.destroy()
     }
 
     private func createDisplay() {

@@ -1,5 +1,6 @@
 @main
 struct SleepPolicyTests {
+    @MainActor
     static func main() {
         let tests = Self()
         tests.testClosedLidOnBatteryReleasesEverythingEvenWhenOpenLidBatterySessionsAreAllowed()
@@ -12,6 +13,7 @@ struct SleepPolicyTests {
         precondition(VirtualDisplayMode(savedValue: "always") == .automatic)
         precondition(VirtualDisplayMode(savedValue: "off") == .off)
         print("Passed 8 sleep and display policy tests")
+        ClamshellDisplayTests.run()
     }
 
     private func expectFalse(_ value: Bool, file: StaticString = #file, line: UInt = #line) {

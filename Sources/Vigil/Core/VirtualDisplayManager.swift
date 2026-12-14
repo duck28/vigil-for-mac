@@ -12,6 +12,7 @@ final class VirtualDisplayManager {
     private(set) var activePreset: DisplayPreset?
     private(set) var activeHiDPI = false
 
+    @ObservationIgnored var onTermination: (() -> Void)?
     @ObservationIgnored private var display: CGVirtualDisplay?
     @ObservationIgnored private var generation = 0
 
@@ -46,6 +47,7 @@ final class VirtualDisplayManager {
             Task { @MainActor in
                 guard let self, self.generation == currentGeneration else { return }
                 self.destroy()
+                self.onTermination?()
             }
         }
 
@@ -91,8 +93,11 @@ final class VirtualDisplayManager {
         }) {
             var config: CGDisplayConfigRef?
             if CGBeginDisplayConfiguration(&config) == .success {
-                CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
-                CGCompleteDisplayConfiguration(config, .permanently)
+                if CGConfigureDisplayWithDisplayMode(config, id, mode, nil) == .success {
+                    CGCompleteDisplayConfiguration(config, .forAppOnly)
+                } else {
+                    CGCancelDisplayConfiguration(config)
+                }
             }
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in

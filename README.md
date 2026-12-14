@@ -8,7 +8,7 @@ A native macOS menu bar app that keeps your Mac awake, as **Amphetamine** does, 
 
 - **Keep Awake sessions:** start one indefinitely or for a set time (5 minutes to 24 hours) from quick buttons. A live countdown shows the time left. You can choose to let the display sleep while the Mac stays on.
 - **Closed-Lid mode:** an active session can keep a plugged-in Mac awake with the lid closed. Vigil restores normal sleep when you unplug, end the session, or quit.
-- **Virtual display:** Automatic mode connects a software monitor during a powered session with the lid closed and no other display attached. It disconnects when any of those conditions changes. Resolutions range from 1280×800 to 4K, with optional HiDPI at 30 or 60 Hz.
+- **Virtual display:** Automatic mode connects a software monitor during a powered session with the lid closed and no other display attached. Vigil disconnects the built-in panel once the virtual display is ready. It restores the built-in display configuration when the virtual display goes away. Resolutions range from 1280×800 to 4K, with optional HiDPI at 30 or 60 Hz.
 - **Power-aware:** closing the lid on battery always releases Vigil's keep-awake assertion. The on-power-only setting also pauses open-lid sessions on battery. An active session resumes when AC power returns.
 - **Remote Access panel:** shows whether Screen Sharing and Remote Login (SSH) are on and copies your `vnc://your-mac.local` address.
 - **Native look:** cards in the style of Control Center, your system accent color, and Light and Dark mode. It also supports Launch at Login and automatic update checks against GitHub Releases.
