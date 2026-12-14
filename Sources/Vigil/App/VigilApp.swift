@@ -30,8 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
-            await AppState.shared.prepareForTermination()
-            sender.reply(toApplicationShouldTerminate: true)
+            let ready = await AppState.shared.prepareForTermination()
+            sender.reply(toApplicationShouldTerminate: ready)
         }
         return .terminateLater
     }

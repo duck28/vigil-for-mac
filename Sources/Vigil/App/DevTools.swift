@@ -22,7 +22,7 @@ enum DevTools {
     private static func log(_ s: String) { FileHandle.standardOutput.write((s + "\n").data(using: .utf8)!) }
 
     private static func selfTest() async {
-        let state = AppState.shared
+        let state = AppState(manageSystemSleep: false)
         func displays() -> Int {
             var n: UInt32 = 0; CGGetOnlineDisplayList(0, nil, &n); return Int(n)
         }
@@ -31,30 +31,20 @@ enum DevTools {
         log("session active: \(state.isActive), ends: \(state.sessionEnd.map { "\($0)" } ?? "never")")
         log("pmset lists Vigil assertion: \(assertions.output.contains("Vigil keep-awake session"))")
 
-        let savedMode = state.prefs.displayMode, savedHiDPI = state.prefs.displayHiDPI
-        defer { state.prefs.displayMode = savedMode; state.prefs.displayHiDPI = savedHiDPI }
-
+        // Test the display directly without modifying the closed-lid policy or pmset.
         let before = displays()
-        state.prefs.displayHiDPI = true
-        state.setDisplayMode(.always)
-        try? await Task.sleep(for: .seconds(2))
-        let id = state.display.displayID ?? 0
-        let mode = CGDisplayCopyDisplayMode(id)
-        log("virtual display id: \(id), displays \(before) -> \(displays())")
-        log("mode: \(mode?.width ?? 0)x\(mode?.height ?? 0) pts, \(mode?.pixelWidth ?? 0)x\(mode?.pixelHeight ?? 0) px")
-        state.setDisplayMode(.off)
-        try? await Task.sleep(for: .seconds(1))
-        log("after destroy: displays \(displays())")
-
-        // Start from a connected display, then switch to Automatic: with another screen
-        // attached (or the lid open) it must be removed straight away.
-        state.setDisplayMode(.always)
-        try? await Task.sleep(for: .seconds(1))
-        state.setDisplayMode(.automatic)
-        try? await Task.sleep(for: .seconds(1))
-        let external = SystemMonitor.externalDisplayCount(excluding: [])
-        log("automatic mode: lid closed \(SystemMonitor.isLidClosed().map { "\($0)" } ?? "n/a"), other displays \(external) -> virtual display active: \(state.display.isActive)")
-        state.setDisplayMode(.off)
+        do {
+            try state.display.create(preset: state.prefs.displayPreset, hiDPI: true, refreshRate: 60)
+            try? await Task.sleep(for: .seconds(2))
+            let id = state.display.displayID ?? 0
+            let mode = CGDisplayCopyDisplayMode(id)
+            log("virtual display id: \(id), displays \(before) -> \(displays())")
+            log("mode: \(mode?.width ?? 0)x\(mode?.height ?? 0) pts, \(mode?.pixelWidth ?? 0)x\(mode?.pixelHeight ?? 0) px")
+        } catch {
+            log(error.localizedDescription)
+        }
+        state.display.destroy()
+        log("display released: \(!state.display.isActive)")
 
         // On-power-only policy: pause on battery, resume on power.
         let savedOnlyOnPower = state.prefs.onlyOnPower
@@ -78,7 +68,7 @@ enum DevTools {
 
     private static func snapshot(to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let state = AppState.shared
+        let state = AppState(manageSystemSleep: false)
         state.start(minutes: 60)
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)

@@ -17,6 +17,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test sleep and display policy
+        run: ./scripts/test-sleep-policy.sh
+
       - name: Build Vigil.app and Vigil.dmg
         run: ./build.sh
 

@@ -29,6 +29,14 @@ enum SystemMonitor {
         return nil
     }
 
+    /// Use the system power source, since a battery can discharge with an adapter attached.
+    static func isOnACPower() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue()
+        else { return false }
+        return (source as String) == "AC Power"
+    }
+
     /// `nil` on Macs without a lid.
     static func isLidClosed() -> Bool? {
         let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
@@ -43,9 +51,10 @@ enum SystemMonitor {
     /// Online displays that are neither built in nor in `excluding`.
     static func externalDisplayCount(excluding: Set<CGDirectDisplayID>) -> Int {
         var count: UInt32 = 0
-        CGGetOnlineDisplayList(0, nil, &count)
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success else { return 1 }
+        guard count > 0 else { return 0 }
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        CGGetOnlineDisplayList(count, &ids, &count)
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return 1 }
         return ids.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 && !excluding.contains($0) }.count
     }
 

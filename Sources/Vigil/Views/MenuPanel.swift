@@ -208,11 +208,10 @@ private struct VirtualDisplayTile: View {
             systemName: state.display.isActive ? "display" : "rectangle.dashed",
             isOn: mode != .off
         ) {
-            // Tap switches between Off and Automatic; Always On lives in the context menu.
             withAnimation(.snappy) { state.setDisplayMode(mode == .off ? .automatic : .off) }
         }
         .contextMenu { ResolutionMenuItems() }
-        .help("Automatic: connects only when the lid is closed and no other display is attached. Right-click for more.")
+        .help("Connects during a keep-awake session on power, with the lid closed and no other display. Right-click for settings.")
     }
 
     private var subtitle: String {
@@ -222,7 +221,6 @@ private struct VirtualDisplayTile: View {
         switch state.prefs.displayMode {
         case .off: return "Off"
         case .automatic: return "Auto · standby"
-        case .always: return "Connecting…"
         }
     }
 }

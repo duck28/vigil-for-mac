@@ -114,7 +114,7 @@ private struct DisplayPane: View {
             } header: {
                 Text("Virtual Display")
             } footer: {
-                Text("Automatic mode gives Screen Sharing a screen when the Mac is closed and headless, and removes it the moment you open the lid or plug in a monitor. Pair it with Closed Lid mode.")
+                Text("Automatic mode gives Screen Sharing a display during a keep-awake session on power. It disconnects when the lid opens, another display connects, power is unplugged, or the session ends.")
                     .foregroundStyle(.secondary)
             }
 
@@ -147,7 +147,7 @@ private struct DisplayPane: View {
 
     private var statusText: String {
         if state.display.isActive { return "Connected" }
-        return state.prefs.displayMode == .automatic ? "Standing by — another screen is available" : "Not connected"
+        return state.prefs.displayMode == .automatic ? "Standing by" : "Not connected"
     }
 }
 
@@ -166,7 +166,7 @@ private struct ClosedLidPane: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Stay awake with the lid closed")
                             .font(.headline)
-                        Text("While a session runs, Vigil turns off system sleep so you can close the lid — no external display, keyboard or mouse needed. Normal sleep is restored when the session ends or Vigil quits.")
+                        Text("During a session on power, Vigil can keep the Mac awake with the lid closed. Unplugging, stopping the session, or quitting restores normal sleep.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -198,14 +198,15 @@ private struct ClosedLidPane: View {
                                 let failure = state.lid.helperInstalled
                                     ? await state.lid.removeHelper()
                                     : await state.lid.installHelper()
-                                if case .failed(let text) = failure { message = text }
+                                if case .failed(let text) = failure { message = text } else { message = nil }
+                                state.lidHelperChanged()
                             }
                         }
                         .disabled(state.lid.isBusy)
                     }
                 }
-                if !state.lid.helperInstalled && state.prefs.onlyOnPower && state.battery != nil {
-                    Label("Recommended: when you unplug with the lid closed, macOS would ask for your password to restore sleep — which nobody can answer. The helper lets Vigil do it on its own.", systemImage: "exclamationmark.triangle.fill")
+                if !state.lid.helperInstalled {
+                    Label("Install the helper to enable closed-lid sessions and let Vigil restore sleep automatically when you unplug.", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -215,7 +216,7 @@ private struct ClosedLidPane: View {
             } header: {
                 Text("Authorization")
             } footer: {
-                Text("Changing sleep settings requires an administrator. Without the helper, macOS asks for your password each time. The helper adds a sudoers rule that only permits “pmset -a disablesleep 0/1” for your account.")
+                Text("Installing the helper requires an administrator. It lets your account run only “pmset -a disablesleep 0/1” without a prompt.")
                     .foregroundStyle(.secondary)
             }
 

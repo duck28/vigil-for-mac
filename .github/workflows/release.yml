@@ -30,6 +30,9 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Test sleep and display policy
+        run: ./scripts/test-sleep-policy.sh
+
       - name: Build Vigil.app and Vigil.dmg
         run: |
           xcrun --show-sdk-version

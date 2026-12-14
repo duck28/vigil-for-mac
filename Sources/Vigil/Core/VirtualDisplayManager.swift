@@ -13,6 +13,7 @@ final class VirtualDisplayManager {
     private(set) var activeHiDPI = false
 
     @ObservationIgnored private var display: CGVirtualDisplay?
+    @ObservationIgnored private var generation = 0
 
     var isActive: Bool { displayID != nil }
 
@@ -40,8 +41,12 @@ final class VirtualDisplayManager {
         descriptor.vendorID = 0x5647   // "VG"
         descriptor.productID = 0x0001
         descriptor.serialNum = 0x0001
+        let currentGeneration = generation
         descriptor.terminationHandler = { [weak self] _, _ in
-            Task { @MainActor in self?.handleTermination() }
+            Task { @MainActor in
+                guard let self, self.generation == currentGeneration else { return }
+                self.destroy()
+            }
         }
 
         guard let display = CGVirtualDisplay(descriptor: descriptor), display.displayID != 0 else {
@@ -64,24 +69,21 @@ final class VirtualDisplayManager {
         activePreset = preset
         activeHiDPI = hiDPI
 
-        if hiDPI { selectHiDPIMode(for: preset, attempts: 10) }
+        if hiDPI { selectHiDPIMode(for: preset, generation: currentGeneration, attempts: 10) }
     }
 
     func destroy() {
-        display = nil // releasing the object removes the display
-        displayID = nil
-        activePreset = nil
-    }
-
-    private func handleTermination() {
+        guard display != nil else { return }
+        generation += 1
         display = nil
         displayID = nil
         activePreset = nil
+        activeHiDPI = false
     }
 
     /// macOS defaults to the 1× mode; switch to the "looks like W×H" Retina mode once it's online.
-    private func selectHiDPIMode(for preset: DisplayPreset, attempts: Int) {
-        guard let id = displayID, attempts > 0 else { return }
+    private func selectHiDPIMode(for preset: DisplayPreset, generation: Int, attempts: Int) {
+        guard self.generation == generation, let id = displayID, attempts > 0 else { return }
         let options = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
         let modes = (CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode]) ?? []
         if let mode = modes.first(where: {
@@ -94,7 +96,7 @@ final class VirtualDisplayManager {
             }
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.selectHiDPIMode(for: preset, attempts: attempts - 1)
+                self?.selectHiDPIMode(for: preset, generation: generation, attempts: attempts - 1)
             }
         }
     }

@@ -2,9 +2,8 @@ import Foundation
 import Observation
 
 /// Controls `pmset disablesleep`, which is what lets a MacBook stay awake with
-/// the lid closed and no external display attached. Changing it needs root, so
-/// we either ask for an administrator password each time or, if the user opted
-/// in, use a narrowly scoped sudoers rule.
+/// the lid closed and no external display attached. The sudoers rule lets
+/// Vigil restore sleep even when the lid is closed and nobody can authenticate.
 @MainActor @Observable
 final class ClosedLidController {
     static let sudoersPath = "/etc/sudoers.d/vigil"
@@ -16,7 +15,7 @@ final class ClosedLidController {
     private(set) var isBusy = false
 
     /// True if Vigil turned `disablesleep` on and is responsible for turning it off.
-    private var ownsDisableSleep: Bool {
+    var ownsDisableSleep: Bool {
         get { UserDefaults.standard.bool(forKey: Self.ownsKey) }
         set { UserDefaults.standard.set(newValue, forKey: Self.ownsKey) }
     }
@@ -24,62 +23,72 @@ final class ClosedLidController {
     enum Failure: Error { case cancelled, failed(String) }
 
     func refresh() async {
+        guard !isBusy else { return }
+        _ = await readState()
+    }
+
+    private func readState() async -> Bool {
         helperInstalled = FileManager.default.fileExists(atPath: Self.sudoersPath)
         let result = await Shell.run("/usr/bin/pmset", ["-g"])
-        // `pmset -g` lists "SleepDisabled 1" only while sleep is disabled.
+        guard result.succeeded else { return false }
         sleepDisabled = result.output
             .split(separator: "\n")
             .contains { line in
                 let parts = line.split(whereSeparator: \.isWhitespace)
                 return parts.first == "SleepDisabled" && parts.last == "1"
             }
+        return true
     }
 
-    /// Turns closed-lid mode on or off. Returns nil on success.
     @discardableResult
-    func setSleepDisabled(_ disabled: Bool) async -> Failure? {
+    func setSleepDisabled(_ disabled: Bool, allowRestorePrompt: Bool = false,
+                          stillAllowed: () -> Bool = { true }) async -> Failure? {
+        guard !isBusy else { return .failed("Vigil is already updating its sleep settings.") }
         isBusy = true
         defer { isBusy = false }
-        await refresh()
-        if sleepDisabled == disabled {
-            if disabled == false { ownsDisableSleep = false }
-            return nil
-        }
-        // Never turn off a setting someone else (e.g. another app) turned on.
-        if !disabled && !ownsDisableSleep { return nil }
-
-        let value = disabled ? "1" : "0"
-        var result: Shell.Result
-        if helperInstalled {
-            result = await Shell.run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", value])
-            if !result.succeeded { helperInstalled = false } // rule removed or broken: fall back
-        } else {
-            result = Shell.Result(status: 1, output: "", error: "")
-        }
-        if !result.succeeded {
-            result = await Shell.runAsAdmin(
-                "/usr/bin/pmset -a disablesleep \(value)",
-                prompt: disabled
-                    ? "Vigil wants to keep your Mac awake when the lid is closed."
-                    : "Vigil wants to restore normal sleep when the lid is closed."
-            )
-        }
-        await refresh()
-        if result.succeeded {
-            ownsDisableSleep = disabled
-            return nil
-        }
-        return Shell.isUserCancel(result) ? .cancelled : .failed(result.error.trimmingCharacters(in: .whitespacesAndNewlines))
+        return await updateSleep(disabled, allowRestorePrompt: allowRestorePrompt, stillAllowed: stillAllowed)
     }
 
-    /// Restores normal sleep if a previous run of Vigil left it disabled (e.g. after a crash).
-    func recoverIfNeeded() async {
-        await refresh()
-        if ownsDisableSleep && sleepDisabled {
-            await setSleepDisabled(false)
-        } else if !sleepDisabled {
-            ownsDisableSleep = false
+    private func updateSleep(_ disabled: Bool, allowRestorePrompt: Bool,
+                             stillAllowed: () -> Bool = { true }) async -> Failure? {
+        guard await readState() else { return .failed("Couldn't read the macOS sleep setting.") }
+        if sleepDisabled == disabled {
+            if !disabled { ownsDisableSleep = false }
+            return nil
         }
+        // Leave changes made by other apps alone.
+        if !disabled && !ownsDisableSleep { return nil }
+        if disabled {
+            guard helperInstalled else {
+                return .failed("Install the helper in Settings → Closed Lid to use closed-lid mode.")
+            }
+            // Verify the actual noninteractive restore command before taking ownership.
+            let restore = await writeSleepDisabled(false)
+            guard restore.succeeded else {
+                return .failed("Reinstall the helper in Settings → Closed Lid to let Vigil restore sleep.")
+            }
+            guard stillAllowed() else { return nil }
+            // Record ownership before the system write so the next launch can recover after a crash.
+            ownsDisableSleep = true
+            UserDefaults.standard.synchronize()
+        }
+
+        var result = await writeSleepDisabled(disabled)
+        if !disabled && !result.succeeded && allowRestorePrompt {
+            result = await Shell.runAsAdmin("/usr/bin/pmset -a disablesleep 0",
+                                            prompt: "Vigil wants to restore normal sleep.")
+        }
+        let verified = await readState()
+        if verified && !sleepDisabled { ownsDisableSleep = false }
+        if verified && sleepDisabled == disabled { return nil }
+
+        let message = result.error.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Shell.isUserCancel(result) ? .cancelled :
+            .failed(message.isEmpty ? "macOS didn't apply the requested sleep setting." : message)
+    }
+
+    private func writeSleepDisabled(_ disabled: Bool) async -> Shell.Result {
+        await Shell.run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", disabled ? "1" : "0"])
     }
 
     // MARK: Passwordless helper
@@ -100,14 +109,26 @@ final class ClosedLidController {
     }
 
     func removeHelper() async -> Failure? {
-        await runHelperCommand("/bin/rm -f \(Self.sudoersPath)", prompt: "Vigil wants to remove its passwordless helper.")
+        guard !isBusy else { return .failed("Vigil is already updating its sleep settings.") }
+        isBusy = true
+        defer { isBusy = false }
+        if ownsDisableSleep, let failure = await updateSleep(false, allowRestorePrompt: true) {
+            return failure
+        }
+        return await executeHelperCommand("/bin/rm -f \(Self.sudoersPath)",
+                                          prompt: "Vigil wants to remove its passwordless helper.")
     }
 
     private func runHelperCommand(_ command: String, prompt: String) async -> Failure? {
+        guard !isBusy else { return .failed("Vigil is already updating its sleep settings.") }
         isBusy = true
         defer { isBusy = false }
+        return await executeHelperCommand(command, prompt: prompt)
+    }
+
+    private func executeHelperCommand(_ command: String, prompt: String) async -> Failure? {
         let result = await Shell.runAsAdmin(command, prompt: prompt)
-        await refresh()
+        _ = await readState()
         if result.succeeded { return nil }
         return Shell.isUserCancel(result) ? .cancelled : .failed(result.error)
     }

@@ -13,6 +13,11 @@ final class AppState {
     let lid = ClosedLidController()
     let display = VirtualDisplayManager()
     let updates = UpdateChecker()
+    private let manageSystemSleep: Bool
+
+    init(manageSystemSleep: Bool = true) {
+        self.manageSystemSleep = manageSystemSleep
+    }
 
     // Session
     private(set) var isActive = false
@@ -24,6 +29,8 @@ final class AppState {
     // Environment
     private(set) var battery: SystemMonitor.Battery?
     private(set) var lidClosed: Bool?
+    private(set) var onACPower = false
+    private(set) var hasExternalDisplay = false
     private(set) var screenSharingOn = false
     private(set) var remoteLoginOn = false
     private(set) var hostName: String?
@@ -34,10 +41,16 @@ final class AppState {
     @ObservationIgnored private var assertion: PowerAssertion?
     @ObservationIgnored private var expiryTimer: Timer?
     @ObservationIgnored private var monitorTimer: Timer?
-    @ObservationIgnored private var headlessChecks = 0
     @ObservationIgnored private var displayCreateFailed = false
 
-    @ObservationIgnored private var closedLidApplied = false
+    @ObservationIgnored private var lidOperation: Task<Void, Never>?
+    @ObservationIgnored private var nextLidAttempt = Date.distantPast
+    @ObservationIgnored private var recovering = false
+    @ObservationIgnored private var terminating = false
+    @ObservationIgnored private var sleepRequested = false
+    @ObservationIgnored private var sleepAfterHeadlessSession = false
+    @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var screenObserver: NSObjectProtocol?
     @ObservationIgnored private var powerSource: CFRunLoopSource?
     /// Test hook: overrides the real battery reading.
     @ObservationIgnored var simulatedBattery: SystemMonitor.Battery?
@@ -46,47 +59,90 @@ final class AppState {
 
     /// A session is running but on hold because the Mac is on battery.
     var isPausedOnBattery: Bool {
-        isActive && prefs.onlyOnPower && (battery?.onBattery ?? false)
+        isActive && !onACPower && (prefs.onlyOnPower || lidClosed == true)
     }
 
     /// The Mac is actually being kept awake right now.
-    var isHolding: Bool { isActive && !isPausedOnBattery }
+    var isHolding: Bool { policy.shouldHoldAwake }
+
+    private var policy: SleepPolicy {
+        SleepPolicy(sessionActive: isActive && !terminating, onACPower: onACPower,
+                    lidClosed: lidClosed, hasExternalDisplay: hasExternalDisplay,
+                    onlyOnPower: prefs.onlyOnPower, closedLidEnabled: prefs.closedLidEnabled,
+                    virtualDisplayEnabled: prefs.displayMode == .automatic)
+    }
 
     // MARK: Lifecycle
 
     func launch() {
+        recovering = true
         Task {
-            if prefs.startSessionAtLaunch {
-                start(minutes: prefs.defaultMinutes)
-            } else {
-                await lid.recoverIfNeeded()
+            let recovery = await lid.setSleepDisabled(false)
+            recovering = false
+            guard !terminating else { return }
+            if let recovery {
+                reportLidFailure(recovery)
+                nextLidAttempt = .now.addingTimeInterval(10)
             }
+            if prefs.startSessionAtLaunch && recovery == nil { start(minutes: prefs.defaultMinutes) }
+            tick()
         }
-        monitorTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+        let timer = Timer(timeInterval: 2, repeats: true) { _ in
             Task { @MainActor in AppState.shared.tick() }
         }
-        // React to plugging in / unplugging immediately rather than on the next tick.
+        RunLoop.main.add(timer, forMode: .common)
+        monitorTimer = timer
         powerSource = IOPSNotificationCreateRunLoopSource({ _ in
             Task { @MainActor in AppState.shared.tick() }
         }, nil)?.takeRetainedValue()
-        if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .defaultMode) }
+        if let powerSource { CFRunLoopAddSource(CFRunLoopGetMain(), powerSource, .commonModes) }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                await AppState.shared.lid.refresh()
+                AppState.shared.tick()
+            }
+        }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in AppState.shared.tick() }
+        }
         tick()
         refreshRemoteAccess()
         updates.startAutomaticChecks(enabled: prefs.checkForUpdates)
     }
 
-    func prepareForTermination() async {
-        assertion = nil
-        display.destroy()
-        if prefs.closedLidEnabled { await lid.setSleepDisabled(false) }
+    func prepareForTermination() async -> Bool {
+        let wasControllingLidSleep = lid.ownsDisableSleep || display.isActive
+        terminating = true
+        stop()
+        await lidOperation?.value
+        if lid.ownsDisableSleep, let failure = await lid.setSleepDisabled(false, allowRestorePrompt: true) {
+            reportLidFailure(failure)
+            terminating = false
+            return false
+        }
+        monitorTimer?.invalidate()
+        if let powerSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSource, .commonModes) }
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        readEnvironment()
+        if wasControllingLidSleep && lidClosed == true && (!onACPower || !hasExternalDisplay) {
+            _ = await Shell.run("/usr/bin/pmset", ["sleepnow"])
+        }
+        return true
     }
 
     // MARK: Session
 
     /// Starts (or restarts) a session. `minutes == 0` means indefinitely.
     func start(minutes: Int) {
-        battery = simulatedBattery ?? SystemMonitor.battery()
+        readEnvironment()
         isActive = true
+        sleepRequested = false
+        nextLidAttempt = .distantPast
         sessionStart = .now
         sessionMinutes = minutes
         sessionEnd = minutes > 0 ? Date.now.addingTimeInterval(TimeInterval(minutes * 60)) : nil
@@ -108,37 +164,83 @@ final class AppState {
         isActive ? stop() : start(minutes: prefs.defaultMinutes)
     }
 
-    /// Re-applies the assertion type after the display-sleep preference changes.
-    func displaySleepPreferenceChanged() {
-        if assertion != nil { _ = acquireAssertion() }
+    func displaySleepPreferenceChanged() { reconcilePower() }
+
+    func powerPreferenceChanged() { tick() }
+
+    func lidHelperChanged() {
+        nextLidAttempt = .distantPast
+        tick()
     }
 
-    func powerPreferenceChanged() { reconcilePower() }
-
-    /// Applies the keep-awake assertion and closed-lid mode for the current state:
-    /// held while a session runs, released while paused on battery or when stopped.
     private func reconcilePower() {
-        let hold = isHolding
-        if hold && assertion == nil && !acquireAssertion() {
-            notice = "macOS refused the keep-awake request."
-            stop()
+        let current = policy
+        if !current.shouldConnectVirtualDisplay || !lid.sleepDisabled || recovering {
+            display.destroy()
+            displayCreateFailed = false
+        } else if !display.isActive && !displayCreateFailed {
+            createDisplay()
+        }
+
+        if current.shouldHoldAwake {
+            // Honor display-sleep settings in clamshell without holding a display assertion.
+            let kind: PowerAssertion.Kind = prefs.allowDisplaySleep || lidClosed == true ? .system : .display
+            if assertion?.kind != kind {
+                assertion = PowerAssertion(kind, reason: "Vigil keep-awake session")
+                if assertion == nil { notice = "macOS refused the keep-awake request." }
+            }
+        } else {
+            assertion = nil
+        }
+
+        guard manageSystemSleep, !recovering, !terminating, lidOperation == nil, !lid.isBusy else { return }
+        let disable = current.shouldDisableSleep
+        if disable { sleepAfterHeadlessSession = false }
+        if !disable && lid.ownsDisableSleep && lidClosed == true && !hasExternalDisplay {
+            sleepAfterHeadlessSession = true
+        }
+        if disable ? !lid.sleepDisabled : lid.ownsDisableSleep {
+            guard .now >= nextLidAttempt else { return }
+            lidOperation = Task {
+                let failure = await lid.setSleepDisabled(disable) {
+                    readEnvironment()
+                    return policy.shouldDisableSleep
+                }
+                lidOperation = nil
+                nextLidAttempt = failure == nil ? .distantPast : .now.addingTimeInterval(10)
+                if let failure { reportLidFailure(failure) }
+                tick()
+            }
             return
         }
-        if !hold { assertion = nil }
 
-        let wantClosedLid = hold && prefs.closedLidEnabled
-        if wantClosedLid != closedLidApplied && !lid.isBusy {
-            closedLidApplied = wantClosedLid
-            // Unplugged with the lid already shut: once sleep is allowed again, actually sleep.
-            applyClosedLid(wantClosedLid, sleepIfLidClosed: !wantClosedLid && isPausedOnBattery)
+        // Releasing the global override after lid closure may not replay the lid event.
+        let closedOnBattery = isActive && !onACPower && lidClosed == true
+        if lidClosed != true || (onACPower && !sleepAfterHeadlessSession) { sleepRequested = false }
+        if lidClosed != true || hasExternalDisplay { sleepAfterHeadlessSession = false }
+        guard !lid.sleepDisabled, !sleepRequested, !disable, lidClosed == true,
+              closedOnBattery || sleepAfterHeadlessSession else { return }
+        sleepRequested = true
+        sleepAfterHeadlessSession = false
+        lidOperation = Task {
+            readEnvironment()
+            let shouldSleep = !onACPower || (!closedOnBattery && !hasExternalDisplay)
+            if !terminating && lidClosed == true && !policy.shouldDisableSleep && shouldSleep {
+                let result = await Shell.run("/usr/bin/pmset", ["sleepnow"])
+                if !result.succeeded { notice = "macOS didn't accept the sleep request." }
+            } else {
+                sleepRequested = false
+            }
+            lidOperation = nil
+            tick()
         }
     }
 
-    private func acquireAssertion() -> Bool {
-        assertion = nil
-        assertion = PowerAssertion(prefs.allowDisplaySleep ? .system : .display,
-                                   reason: "Vigil keep-awake session")
-        return assertion != nil
+    private func reportLidFailure(_ failure: ClosedLidController.Failure) {
+        switch failure {
+        case .cancelled: notice = "Vigil still needs permission to restore normal sleep."
+        case .failed(let message): notice = message
+        }
     }
 
     private func scheduleExpiry() {
@@ -155,27 +257,11 @@ final class AppState {
 
     func setClosedLid(_ enabled: Bool) {
         prefs.closedLidEnabled = enabled
+        nextLidAttempt = .distantPast
         if enabled && !isActive {
-            start(minutes: prefs.defaultMinutes) // closed-lid mode only makes sense while awake
+            start(minutes: prefs.defaultMinutes)
         } else {
-            reconcilePower()
-        }
-    }
-
-    private func applyClosedLid(_ disabled: Bool, sleepIfLidClosed: Bool = false) {
-        Task {
-            switch await lid.setSleepDisabled(disabled) {
-            case nil:
-                if sleepIfLidClosed && SystemMonitor.isLidClosed() == true {
-                    _ = await Shell.run("/usr/bin/pmset", ["sleepnow"])
-                }
-            case .cancelled:
-                if disabled { prefs.closedLidEnabled = false; closedLidApplied = false }
-            case .failed(let message):
-                if disabled { prefs.closedLidEnabled = false; closedLidApplied = false }
-                notice = message.isEmpty ? "Couldn't change closed-lid mode." : message
-            }
-            reconcilePower() // pick up anything that changed while we were busy
+            tick()
         }
     }
 
@@ -184,44 +270,15 @@ final class AppState {
     func setDisplayMode(_ mode: VirtualDisplayMode) {
         prefs.displayMode = mode
         displayCreateFailed = false
-        headlessChecks = 0
-        enforceDisplayMode(settle: false)
+        nextLidAttempt = .distantPast
+        tick()
     }
 
     /// Recreates a running display after resolution settings change.
     func displaySettingsChanged() {
-        if display.isActive { createDisplay() }
-    }
-
-    /// Whether the Mac currently has no screen of its own: lid closed (or a Mac without
-    /// a lid) and no display attached other than Vigil's.
-    private var isHeadless: Bool {
-        let own: Set<CGDirectDisplayID> = display.displayID.map { [$0] } ?? []
-        return (lidClosed ?? true) && SystemMonitor.externalDisplayCount(excluding: own) == 0
-    }
-
-    /// Brings the virtual display in line with the chosen mode. In Automatic mode it is
-    /// removed the moment another display appears or the lid opens, and only added once
-    /// the Mac has been headless for two consecutive checks (so a monitor that briefly
-    /// drops out while waking or switching inputs doesn't trigger it).
-    private func enforceDisplayMode(settle: Bool = true) {
-        switch prefs.displayMode {
-        case .off:
-            if display.isActive { display.destroy() }
-        case .always:
-            if !display.isActive && !displayCreateFailed { createDisplay() }
-        case .automatic:
-            if isHeadless {
-                headlessChecks += 1
-                if !display.isActive && !displayCreateFailed && (!settle || headlessChecks >= 2) {
-                    createDisplay()
-                }
-            } else {
-                headlessChecks = 0
-                displayCreateFailed = false
-                if display.isActive { display.destroy() }
-            }
-        }
+        display.destroy()
+        displayCreateFailed = false
+        tick()
     }
 
     private func createDisplay() {
@@ -237,21 +294,26 @@ final class AppState {
 
     // MARK: Monitoring
 
-    func tick() {
+    private func readEnvironment() {
         battery = simulatedBattery ?? SystemMonitor.battery()
+        onACPower = simulatedBattery.map { !$0.onBattery } ?? SystemMonitor.isOnACPower()
         lidClosed = SystemMonitor.isLidClosed()
+        let own: Set<CGDirectDisplayID> = display.displayID.map { [$0] } ?? []
+        hasExternalDisplay = SystemMonitor.externalDisplayCount(excluding: own) > 0
+    }
+
+    func tick() {
+        readEnvironment()
 
         if let end = sessionEnd, Date.now >= end { stop() }
 
-        if isActive, !prefs.onlyOnPower, prefs.endOnLowBattery, let battery, battery.onBattery,
+        if isActive, !onACPower, !prefs.onlyOnPower, prefs.endOnLowBattery, let battery,
            battery.level <= prefs.lowBatteryThreshold {
             stop()
             notice = "Session ended: battery at \(battery.level)%."
         }
 
         reconcilePower()
-
-        enforceDisplayMode()
     }
 
     func refreshRemoteAccess() {

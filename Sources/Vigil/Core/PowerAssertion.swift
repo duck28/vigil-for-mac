@@ -11,9 +11,12 @@ final class PowerAssertion {
         case system = "PreventUserIdleSystemSleep"
     }
 
+    let kind: Kind
+
     private var id: IOPMAssertionID = IOPMAssertionID(0)
 
     init?(_ kind: Kind, reason: String) {
+        self.kind = kind
         let result = IOPMAssertionCreateWithName(
             kind.rawValue as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
