@@ -5,10 +5,8 @@ struct SettingsView: View {
         TabView {
             GeneralPane()
                 .tabItem { Label("General", systemImage: "gearshape") }
-            DisplayPane()
-                .tabItem { Label("Display", systemImage: "display") }
-            ClosedLidPane()
-                .tabItem { Label("Closed Lid", systemImage: "laptopcomputer") }
+            HeadlessPane()
+                .tabItem { Label("Headless", systemImage: "laptopcomputer.slash") }
             AboutPane()
                 .tabItem { Label("About", systemImage: "info.circle") }
         }
@@ -83,39 +81,47 @@ private struct GeneralPane: View {
     }
 }
 
-// MARK: - Display
+// MARK: - Headless
 
-private struct DisplayPane: View {
+private struct HeadlessPane: View {
     @Environment(AppState.self) private var state
+    private let _message = State<String?>(initialValue: nil)
+    private var message: String? { get { _message.wrappedValue } nonmutating set { _message.wrappedValue = newValue } }
 
     var body: some View {
         @Bindable var prefs = state.prefs
         Form {
             Section {
-                Picker("Mode", selection: Binding(
-                    get: { state.prefs.displayMode },
-                    set: { state.setDisplayMode($0) }
-                )) {
-                    ForEach(VirtualDisplayMode.allCases) { mode in
-                        VStack(alignment: .leading) {
-                            Text(mode.title)
-                            Text(mode.detail).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .tag(mode)
+                HStack(alignment: .top, spacing: 12) {
+                    GlyphBadge(systemName: "laptopcomputer.slash", isOn: true, size: 36)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Use your Mac as an always-on desktop")
+                            .font(.headline)
+                        Text("On power, the Mac stays awake with the lid closed. When no built-in or external display is left, Vigil connects a virtual display for Screen Sharing and turns the built-in panel off. On battery, or with headless mode off, closing the lid puts the Mac to sleep.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .pickerStyle(.radioGroup)
-                LabeledContent("Status") {
+                .padding(.vertical, 4)
+
+                Toggle("Headless mode", isOn: Binding(
+                    get: { state.prefs.displayMode == .automatic },
+                    set: { state.setDisplayMode($0 ? .automatic : .off) }
+                ))
+                LabeledContent("Lid sleep") {
+                    HStack(spacing: 6) {
+                        StatusDot(isOn: state.lid.sleepDisabled)
+                        Text(state.lid.sleepDisabled ? "Off · lid can close" : "Normal")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                LabeledContent("Virtual display") {
                     HStack(spacing: 6) {
                         StatusDot(isOn: state.display.isActive)
-                        Text(statusText).foregroundStyle(.secondary)
+                        Text(displayStatus).foregroundStyle(.secondary)
                     }
                 }
-            } header: {
-                Text("Virtual Display")
-            } footer: {
-                Text("Automatic mode gives Screen Sharing a display during a keep-awake session on power. It disconnects when the lid opens, another display connects, power is unplugged, or the session ends.")
-                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -133,7 +139,7 @@ private struct DisplayPane: View {
                     Text("60 Hz").tag(60)
                 }
             } header: {
-                Text("Resolution")
+                Text("Virtual display")
             } footer: {
                 Text("Changes apply immediately to a connected display.")
                     .foregroundStyle(.secondary)
@@ -141,51 +147,6 @@ private struct DisplayPane: View {
             .onChange(of: prefs.displayPresetID) { state.displaySettingsChanged() }
             .onChange(of: prefs.displayHiDPI) { state.displaySettingsChanged() }
             .onChange(of: prefs.displayRefreshRate) { state.displaySettingsChanged() }
-        }
-        .formStyle(.grouped)
-    }
-
-    private var statusText: String {
-        if state.display.isActive { return "Connected" }
-        return state.prefs.displayMode == .automatic ? "Standing by" : "Not connected"
-    }
-}
-
-// MARK: - Closed lid
-
-private struct ClosedLidPane: View {
-    @Environment(AppState.self) private var state
-    private let _message = State<String?>(initialValue: nil)
-    private var message: String? { get { _message.wrappedValue } nonmutating set { _message.wrappedValue = newValue } }
-
-    var body: some View {
-        Form {
-            Section {
-                HStack(alignment: .top, spacing: 12) {
-                    GlyphBadge(systemName: "laptopcomputer", isOn: true, size: 36)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Stay awake with the lid closed")
-                            .font(.headline)
-                        Text("During a session on power, Vigil can keep the Mac awake with the lid closed. Unplugging, stopping the session, or quitting restores normal sleep.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.vertical, 4)
-
-                Toggle("Enable during sessions", isOn: Binding(
-                    get: { state.prefs.closedLidEnabled },
-                    set: { state.setClosedLid($0) }
-                ))
-                LabeledContent("System sleep") {
-                    HStack(spacing: 6) {
-                        StatusDot(isOn: state.lid.sleepDisabled)
-                        Text(state.lid.sleepDisabled ? "Disabled — lid can close" : "Normal")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
 
             Section {
                 LabeledContent("Passwordless switching") {
@@ -206,7 +167,7 @@ private struct ClosedLidPane: View {
                     }
                 }
                 if !state.lid.helperInstalled {
-                    Label("Install the helper to enable closed-lid sessions and let Vigil restore sleep automatically when you unplug.", systemImage: "exclamationmark.triangle.fill")
+                    Label("Install the helper to use headless mode and let Vigil restore sleep automatically when you unplug.", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -221,13 +182,19 @@ private struct ClosedLidPane: View {
             }
 
             Section {
-                Label("A closed Mac in a bag can overheat. Keep it ventilated, and preferably on power.", systemImage: "thermometer.high")
+                Label("A closed Mac in a bag can overheat. Keep it ventilated.", systemImage: "thermometer.high")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .task { await state.lid.refresh() }
+    }
+
+    private var displayStatus: String {
+        if state.display.isActive { return "Connected · built-in panel off" }
+        guard state.prefs.displayMode == .automatic else { return "Off" }
+        return state.onACPower ? "Standing by" : "Inactive on battery"
     }
 }
 

@@ -6,8 +6,27 @@ import Observation
 final class Preferences {
     private static let d = UserDefaults.standard
 
+    /// Bump when a release changes defaults that existing users should receive once.
+    static let defaultsVersion = 3
+    private static let migrated: Void = migrate(d)
+
     private static func value<T>(_ key: String, _ fallback: T) -> T {
-        d.object(forKey: key) as? T ?? fallback
+        _ = migrated
+        return d.object(forKey: key) as? T ?? fallback
+    }
+
+    /// Moves saved settings to the current defaults once per defaults version.
+    /// Version 2: the display stays on during sessions, which also run on battery.
+    /// Version 3: headless mode replaces the separate closed-lid setting.
+    static func migrate(_ defaults: UserDefaults) {
+        let saved = defaults.integer(forKey: "defaultsVersion")
+        guard saved < defaultsVersion else { return }
+        if saved < 2 {
+            defaults.set(false, forKey: "allowDisplaySleep")
+            defaults.set(false, forKey: "onlyOnPower")
+        }
+        defaults.removeObject(forKey: "closedLidEnabled")
+        defaults.set(defaultsVersion, forKey: "defaultsVersion")
     }
 
     // Session
@@ -19,12 +38,9 @@ final class Preferences {
 
     // Battery
     /// Only keep the Mac awake while it's on a power adapter; pause on battery.
-    var onlyOnPower: Bool = value("onlyOnPower", true) { didSet { Self.d.set(onlyOnPower, forKey: "onlyOnPower") } }
+    var onlyOnPower: Bool = value("onlyOnPower", false) { didSet { Self.d.set(onlyOnPower, forKey: "onlyOnPower") } }
     var endOnLowBattery: Bool = value("endOnLowBattery", true) { didSet { Self.d.set(endOnLowBattery, forKey: "endOnLowBattery") } }
     var lowBatteryThreshold: Int = value("lowBatteryThreshold", 15) { didSet { Self.d.set(lowBatteryThreshold, forKey: "lowBatteryThreshold") } }
-
-    // Closed-lid mode
-    var closedLidEnabled: Bool = value("closedLidEnabled", false) { didSet { Self.d.set(closedLidEnabled, forKey: "closedLidEnabled") } }
 
     // Virtual display
     var displayPresetID: String = value("displayPresetID", DisplayPreset.default.id) { didSet { Self.d.set(displayPresetID, forKey: "displayPresetID") } }
@@ -40,9 +56,10 @@ final class Preferences {
 }
 
 enum VirtualDisplayMode: String, CaseIterable, Identifiable {
-    /// Never connected.
+    /// Closing the lid sleeps the Mac normally.
     case off
-    /// Connected during a powered, closed-lid session with no other display.
+    /// Headless mode: on AC, stay awake with the lid closed and connect the
+    /// virtual display once no other display is left.
     case automatic
 
     init(savedValue: String) {
@@ -54,14 +71,14 @@ enum VirtualDisplayMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .off: "Off"
-        case .automatic: "Automatic"
+        case .automatic: "Headless"
         }
     }
 
     var detail: String {
         switch self {
-        case .off: "Never connect a virtual display."
-        case .automatic: "During a keep-awake session on power, with the lid closed and no other display."
+        case .off: "Closing the lid puts the Mac to sleep."
+        case .automatic: "On power, the Mac stays awake with the lid closed and uses a virtual display when no other display is connected."
         }
     }
 }

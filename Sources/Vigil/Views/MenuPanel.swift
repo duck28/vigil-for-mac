@@ -7,10 +7,7 @@ struct MenuPanel: View {
         VStack(spacing: 10) {
             Header()
             SessionCard()
-            HStack(spacing: 8) {
-                ClosedLidTile()
-                VirtualDisplayTile()
-            }
+            HeadlessTile()
             if let update = state.updates.availableUpdate {
                 UpdateBanner(update: update)
             }
@@ -40,8 +37,10 @@ private struct Header: View {
                 .font(.system(size: 15, weight: .semibold))
             Spacer()
             HStack(spacing: 5) {
-                StatusDot(isOn: state.isActive, color: state.isPausedOnBattery ? .orange : .green)
-                Text(state.isPausedOnBattery ? "Paused" : state.isActive ? "Awake" : "Idle")
+                StatusDot(isOn: state.isActive || state.isHeadlessArmed,
+                          color: state.isPausedOnBattery ? .orange : .green)
+                Text(state.isPausedOnBattery ? "Paused" : state.isActive ? "Awake" :
+                        state.isHeadlessArmed ? "Headless" : "Idle")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -172,56 +171,34 @@ private struct PowerButton: View {
 
 // MARK: - Tiles
 
-private struct ClosedLidTile: View {
+private struct HeadlessTile: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
-        let on = state.prefs.closedLidEnabled
+        let on = state.prefs.displayMode == .automatic
         ToggleTile(
-            title: "Closed Lid",
+            title: "Headless Mode",
             subtitle: subtitle(on: on),
-            systemName: on ? "laptopcomputer.slash" : "laptopcomputer",
+            systemName: state.display.isActive ? "display" : on ? "laptopcomputer.slash" : "laptopcomputer",
             isOn: on,
             isBusy: state.lid.isBusy
         ) {
-            withAnimation(.snappy) { state.setClosedLid(!on) }
+            withAnimation(.snappy) { state.setDisplayMode(on ? .off : .automatic) }
         }
-        .help("Keep the Mac awake with the lid closed, even without an external display.")
+        .contextMenu { ResolutionMenuItems() }
+        .help("On power, keep the Mac awake with the lid closed and connect a virtual display when no other display is left. Right-click for display settings.")
     }
 
     private func subtitle(on: Bool) -> String {
         if state.lid.isBusy { return "Authorizing…" }
-        guard on else { return "Off" }
-        if state.isPausedOnBattery { return "Paused on battery" }
-        return state.lid.sleepDisabled ? "Lid can close" : "With sessions"
-    }
-}
-
-private struct VirtualDisplayTile: View {
-    @Environment(AppState.self) private var state
-
-    var body: some View {
-        let mode = state.prefs.displayMode
-        ToggleTile(
-            title: "Virtual Display",
-            subtitle: subtitle,
-            systemName: state.display.isActive ? "display" : "rectangle.dashed",
-            isOn: mode != .off
-        ) {
-            withAnimation(.snappy) { state.setDisplayMode(mode == .off ? .automatic : .off) }
-        }
-        .contextMenu { ResolutionMenuItems() }
-        .help("Connects during a keep-awake session on power, with the lid closed and no other display. Right-click for settings.")
-    }
-
-    private var subtitle: String {
+        guard on else { return "Off · closing the lid sleeps" }
         if let preset = state.display.activePreset {
-            return "\(preset.width)×\(preset.height)\(state.display.activeHiDPI ? " · HiDPI" : "")"
+            return "Virtual display · \(preset.width)×\(preset.height)\(state.display.activeHiDPI ? " HiDPI" : "")"
         }
-        switch state.prefs.displayMode {
-        case .off: return "Off"
-        case .automatic: return "Auto · standby"
-        }
+        if !state.onACPower { return "Inactive on battery" }
+        if !state.lid.helperInstalled { return "Needs helper · see Settings" }
+        if state.lidClosed == true && state.hasExternalDisplay { return "Lid closed · external display" }
+        return state.isHeadlessArmed ? "Ready · lid can close" : "Arming…"
     }
 }
 
@@ -230,13 +207,6 @@ struct ResolutionMenuItems: View {
 
     var body: some View {
         @Bindable var prefs = state.prefs
-        Picker("Mode", selection: Binding(
-            get: { state.prefs.displayMode },
-            set: { state.setDisplayMode($0) }
-        )) {
-            ForEach(VirtualDisplayMode.allCases) { Text($0.title).tag($0) }
-        }
-        Divider()
         Picker("Resolution", selection: $prefs.displayPresetID) {
             ForEach(DisplayPreset.all) { Text("\($0.label)  ·  \($0.note)").tag($0.id) }
         }

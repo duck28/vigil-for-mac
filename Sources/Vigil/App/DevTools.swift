@@ -1,8 +1,11 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 /// Developer hooks, triggered by launch arguments:
 ///   --selftest          exercise keep-awake + virtual display, print results, exit
+///                       (VIGIL_SELFTEST_EXPIRY=1 also waits for a 1-minute session to end)
+///   --login-item-status print the Launch at Login registration, exit
 ///   --snapshot <dir>    render the menu panel in light and dark mode to PNGs, exit
 @MainActor
 enum DevTools {
@@ -11,6 +14,11 @@ enum DevTools {
         if args.contains("--selftest") {
             Task { await selfTest(); exit(0) }
             return true
+        }
+        if args.contains("--login-item-status") {
+            log("login item status: \(SMAppService.mainApp.status.rawValue) (0 notRegistered, 1 enabled, 2 requiresApproval, 3 notFound)")
+            log("registered from: \(UserDefaults.standard.string(forKey: "launchAtLogin.registeredPath") ?? "unknown")")
+            exit(0)
         }
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
             snapshot(to: URL(fileURLWithPath: args[i + 1]))
@@ -21,15 +29,23 @@ enum DevTools {
 
     private static func log(_ s: String) { FileHandle.standardOutput.write((s + "\n").data(using: .utf8)!) }
 
+    /// The kind of keep-awake assertion this process holds, ignoring other running copies of Vigil.
+    private static func ownAssertion() async -> String? {
+        let output = await Shell.run("/usr/bin/pmset", ["-g", "assertions"]).output
+        let line = output.split(separator: "\n").first {
+            $0.contains("pid \(getpid())(") && $0.contains("Vigil keep-awake session")
+        }
+        return line?.split(separator: " ").first { $0.hasPrefix("PreventUserIdle") }.map(String.init)
+    }
+
     private static func selfTest() async {
         let state = AppState(manageSystemSleep: false)
         func displays() -> Int {
             var n: UInt32 = 0; CGGetOnlineDisplayList(0, nil, &n); return Int(n)
         }
         state.start(minutes: 1)
-        let assertions = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])
         log("session active: \(state.isActive), ends: \(state.sessionEnd.map { "\($0)" } ?? "never")")
-        log("pmset lists Vigil assertion: \(assertions.output.contains("Vigil keep-awake session"))")
+        log("assertion: \(await ownAssertion() ?? "none") (allow display sleep: \(state.prefs.allowDisplaySleep))")
 
         // Test the display directly without modifying the closed-lid policy or pmset.
         let before = displays()
@@ -51,18 +67,31 @@ enum DevTools {
         state.prefs.onlyOnPower = true
         state.simulatedBattery = .init(level: 80, onBattery: true)
         state.tick()
-        let onBattery = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])
-        log("on battery: paused \(state.isPausedOnBattery), assertion held \(onBattery.output.contains("Vigil keep-awake session"))")
+        log("only on power, on battery: paused \(state.isPausedOnBattery), assertion \(await ownAssertion() ?? "none")")
         state.simulatedBattery = .init(level: 80, onBattery: false)
         state.tick()
-        let onPower = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])
-        log("on power: paused \(state.isPausedOnBattery), assertion held \(onPower.output.contains("Vigil keep-awake session"))")
+        log("only on power, on power: paused \(state.isPausedOnBattery), assertion \(await ownAssertion() ?? "none")")
+
+        // Default: keep awake on battery, end at the low-battery threshold.
+        state.prefs.onlyOnPower = false
+        state.simulatedBattery = .init(level: 80, onBattery: true)
+        state.tick()
+        log("battery 80%: active \(state.isActive), assertion \(await ownAssertion() ?? "none")")
+        state.simulatedBattery = .init(level: state.prefs.lowBatteryThreshold, onBattery: true)
+        state.tick()
+        log("battery \(state.prefs.lowBatteryThreshold)%: active \(state.isActive), assertion \(await ownAssertion() ?? "none")")
         state.simulatedBattery = nil
         state.prefs.onlyOnPower = savedOnlyOnPower
+        state.start(minutes: 1)
+
+        if ProcessInfo.processInfo.environment["VIGIL_SELFTEST_EXPIRY"] == "1" {
+            state.start(minutes: 1)
+            try? await Task.sleep(for: .seconds(62))
+            log("1-minute session expired: \(!state.isActive), assertion \(await ownAssertion() ?? "none")")
+        }
 
         state.stop()
-        let after = await Shell.run("/usr/bin/pmset", ["-g", "assertions"])
-        log("assertion released: \(!after.output.contains("Vigil keep-awake session"))")
+        log("assertion released: \(await ownAssertion() == nil)")
         log("lid closed: \(SystemMonitor.isLidClosed().map { "\($0)" } ?? "no lid"), battery: \(String(describing: SystemMonitor.battery()))")
     }
 

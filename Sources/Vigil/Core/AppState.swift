@@ -63,14 +63,17 @@ final class AppState {
         isActive && !onACPower && (prefs.onlyOnPower || lidClosed == true)
     }
 
-    /// The Mac is actually being kept awake right now.
-    var isHolding: Bool { policy.shouldHoldAwake }
+    /// The Mac is actually being kept awake right now, by a session or by headless mode.
+    var isHolding: Bool { policy.shouldHoldAwake || isHeadlessArmed }
+
+    /// Headless mode has disabled lid sleep, so closing the lid keeps the Mac running.
+    var isHeadlessArmed: Bool { policy.shouldDisableSleep && lid.sleepDisabled }
 
     private var policy: SleepPolicy {
         SleepPolicy(sessionActive: isActive && !terminating, onACPower: onACPower,
                     lidClosed: lidClosed, hasExternalDisplay: hasExternalDisplay,
-                    onlyOnPower: prefs.onlyOnPower, closedLidEnabled: prefs.closedLidEnabled,
-                    virtualDisplayEnabled: prefs.displayMode == .automatic)
+                    onlyOnPower: prefs.onlyOnPower,
+                    headlessEnabled: prefs.displayMode == .automatic && !terminating)
     }
 
     // MARK: Lifecycle
@@ -116,6 +119,7 @@ final class AppState {
         }
         tick()
         refreshRemoteAccess()
+        repairLaunchAtLogin()
         updates.startAutomaticChecks(enabled: prefs.checkForUpdates)
     }
 
@@ -254,26 +258,14 @@ final class AppState {
     private func scheduleExpiry() {
         expiryTimer?.invalidate()
         guard let end = sessionEnd else { return }
-        let timer = Timer(fire: end, interval: 0, repeats: false) { _ in
-            Task { @MainActor in AppState.shared.stop() }
+        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.stop() }
         }
         RunLoop.main.add(timer, forMode: .common)
         expiryTimer = timer
     }
 
-    // MARK: Closed-lid mode
-
-    func setClosedLid(_ enabled: Bool) {
-        prefs.closedLidEnabled = enabled
-        nextLidAttempt = .distantPast
-        if enabled && !isActive {
-            start(minutes: prefs.defaultMinutes)
-        } else {
-            tick()
-        }
-    }
-
-    // MARK: Virtual display
+    // MARK: Headless mode (virtual display)
 
     func setDisplayMode(_ mode: VirtualDisplayMode) {
         prefs.displayMode = mode
@@ -350,12 +342,41 @@ final class AppState {
 
     private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
 
+    private static let loginItemPathKey = "launchAtLogin.registeredPath"
+
+    /// Only installed copies may own the login item, so a build run from a
+    /// source folder can't make the next login start an outdated Vigil.
+    private var isInstalledCopy: Bool {
+        let path = Bundle.main.bundlePath
+        return path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/")
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            UserDefaults.standard.set(enabled ? Bundle.main.bundlePath : nil, forKey: Self.loginItemPathKey)
         } catch {
             notice = "Couldn't update Login Items: \(error.localizedDescription)"
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    /// The login item keeps the path it was registered from. Re-register when
+    /// this installed copy isn't the one recorded, e.g. after a move or reinstall.
+    private func repairLaunchAtLogin() {
+        let service = SMAppService.mainApp
+        let path = Bundle.main.bundlePath
+        let recorded = UserDefaults.standard.string(forKey: Self.loginItemPathKey)
+        // A copy at another path sees the login item as notFound; the recorded path says it was on.
+        let wasEnabled = service.status == .enabled || (service.status == .notFound && recorded != nil)
+        guard wasEnabled, isInstalledCopy, recorded != path else { return }
+        do {
+            try? service.unregister()
+            try service.register()
+            UserDefaults.standard.set(path, forKey: Self.loginItemPathKey)
+        } catch {
+            notice = "Couldn't update Login Items: \(error.localizedDescription)"
+        }
+        launchAtLogin = service.status == .enabled
     }
 }
