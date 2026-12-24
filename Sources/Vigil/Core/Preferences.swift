@@ -42,6 +42,14 @@ final class Preferences {
     var endOnLowBattery: Bool = value("endOnLowBattery", true) { didSet { Self.d.set(endOnLowBattery, forKey: "endOnLowBattery") } }
     var lowBatteryThreshold: Int = value("lowBatteryThreshold", 15) { didSet { Self.d.set(lowBatteryThreshold, forKey: "lowBatteryThreshold") } }
 
+    // Charging
+    /// Vigil manages the macOS charge limit; off leaves charging to macOS.
+    var manageCharging: Bool = value("manageCharging", false) { didSet { Self.d.set(manageCharging, forKey: "manageCharging") } }
+    var chargeLimit: Int = value("chargeLimit", 80) { didSet { Self.d.set(chargeLimit, forKey: "chargeLimit") } }
+    var heatProtection: Bool = value("heatProtection", false) { didSet { Self.d.set(heatProtection, forKey: "heatProtection") } }
+    /// Degrees Celsius.
+    var heatThreshold: Int = value("heatThreshold", 35) { didSet { Self.d.set(heatThreshold, forKey: "heatThreshold") } }
+
     // Virtual display
     var displayPresetID: String = value("displayPresetID", DisplayPreset.default.id) { didSet { Self.d.set(displayPresetID, forKey: "displayPresetID") } }
     var displayHiDPI: Bool = value("displayHiDPI", false) { didSet { Self.d.set(displayHiDPI, forKey: "displayHiDPI") } }

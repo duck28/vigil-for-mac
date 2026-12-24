@@ -7,6 +7,8 @@ struct SettingsView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             HeadlessPane()
                 .tabItem { Label("Headless", systemImage: "laptopcomputer.slash") }
+            BatteryPane()
+                .tabItem { Label("Battery", systemImage: "battery.75percent") }
             AboutPane()
                 .tabItem { Label("About", systemImage: "info.circle") }
         }

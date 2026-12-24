@@ -37,6 +37,11 @@ enum Shell {
         return await run("/usr/bin/osascript", ["-e", script])
     }
 
+    /// Quotes a path or argument for `/bin/sh`.
+    static func quote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     static func isUserCancel(_ result: Result) -> Bool {
         result.error.contains("-128")
     }

@@ -18,6 +18,7 @@ struct SleepPolicyTests {
         precondition(VirtualDisplayMode(savedValue: "off") == .off)
         print("Passed 11 sleep, headless and settings tests")
         ClamshellDisplayTests.run()
+        runBatteryPolicyTests()
     }
 
     private func expectFalse(_ value: Bool, _ message: String = "", file: StaticString = #file, line: UInt = #line) {

@@ -8,6 +8,7 @@ struct MenuPanel: View {
             Header()
             SessionCard()
             HeadlessTile()
+            if state.battery != nil { BatteryCard() }
             if let update = state.updates.availableUpdate {
                 UpdateBanner(update: update)
             }

@@ -11,9 +11,22 @@ let package = Package(
             name: "CGVirtualDisplayPrivate",
             path: "Sources/CGVirtualDisplayPrivate"
         ),
+        // The macOS charge limit (PowerUI) and SMC access for battery management.
+        .target(
+            name: "BatteryPrivate",
+            path: "Sources/BatteryPrivate",
+            linkerSettings: [.linkedFramework("IOKit")]
+        ),
+        // Runs as root for charge limits below 80% and discharging.
+        .executableTarget(
+            name: "VigilBatteryHelper",
+            dependencies: ["BatteryPrivate"],
+            path: "Sources/VigilBatteryHelper",
+            linkerSettings: [.linkedFramework("IOKit")]
+        ),
         .executableTarget(
             name: "Vigil",
-            dependencies: ["CGVirtualDisplayPrivate"],
+            dependencies: ["BatteryPrivate", "CGVirtualDisplayPrivate"],
             path: "Sources/Vigil",
             linkerSettings: [
                 .linkedFramework("IOKit"),

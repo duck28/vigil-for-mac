@@ -14,10 +14,12 @@ final class AppState {
     let display = VirtualDisplayManager()
     private let clamshellDisplay = ClamshellDisplayController()
     let updates = UpdateChecker()
+    let charging: BatteryController
     private let manageSystemSleep: Bool
 
     init(manageSystemSleep: Bool = true) {
         self.manageSystemSleep = manageSystemSleep
+        charging = BatteryController(prefs: prefs)
     }
 
     // Session
@@ -79,6 +81,9 @@ final class AppState {
     // MARK: Lifecycle
 
     func launch() {
+        charging.onNotice = { [weak self] in self?.notice = $0 }
+        charging.onAdapterChange = { [weak self] in self?.tick() }
+        charging.start()
         display.onTermination = { [weak self] in
             self?.clamshellDisplay.restore()
             self?.tick()
@@ -133,6 +138,7 @@ final class AppState {
             terminating = false
             return false
         }
+        await charging.shutdown()
         monitorTimer?.invalidate()
         if let powerSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSource, .commonModes) }
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
@@ -303,8 +309,11 @@ final class AppState {
 
     private func readEnvironment() {
         battery = simulatedBattery ?? SystemMonitor.battery()
-        onACPower = simulatedBattery.map { !$0.onBattery } ?? SystemMonitor.isOnACPower()
+        let adapterPower = simulatedBattery.map { !$0.onBattery } ?? SystemMonitor.isOnACPower()
+        // A discharge that Vigil started isn't the same as unplugging.
+        onACPower = adapterPower || charging.countsAsPluggedIn
         lidClosed = SystemMonitor.isLidClosed()
+        charging.update(level: battery?.level, onAdapterPower: adapterPower, lidClosed: lidClosed == true)
         let own: Set<CGDirectDisplayID> = display.displayID.map { [$0] } ?? []
         hasExternalDisplay = SystemMonitor.externalDisplayCount(excluding: own) > 0
     }

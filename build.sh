@@ -21,26 +21,28 @@ ARCH_LIST=(${ARCHS:-arm64 x86_64})
 WORK_TMP="$(mktemp -d)"
 trap 'rm -rf "$WORK_TMP"' EXIT
 BINARIES=()
+HELPERS=()
 for ARCH in "${ARCH_LIST[@]}"; do
     swift build -c "$CONFIG" --triple "$ARCH-apple-macosx14.0"
-    BIN_SRC="$(swift build -c "$CONFIG" --triple "$ARCH-apple-macosx14.0" --show-bin-path)/Vigil"
+    BIN_DIR="$(swift build -c "$CONFIG" --triple "$ARCH-apple-macosx14.0" --show-bin-path)"
     BIN_DST="$WORK_TMP/Vigil-$ARCH"
-    cp "$BIN_SRC" "$BIN_DST"
+    cp "$BIN_DIR/Vigil" "$BIN_DST"
+    cp "$BIN_DIR/VigilBatteryHelper" "$WORK_TMP/helper-$ARCH"
     BINARIES+=("$BIN_DST")
+    HELPERS+=("$WORK_TMP/helper-$ARCH")
 done
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-if [ "${#BINARIES[@]}" -gt 1 ]; then
-    lipo -create "${BINARIES[@]}" -output "$APP/Contents/MacOS/Vigil"
-else
-    cp "${BINARIES[0]}" "$APP/Contents/MacOS/Vigil"
-fi
-chmod +x "$APP/Contents/MacOS/Vigil"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
+# lipo also accepts a single architecture.
+lipo -create "${BINARIES[@]}" -output "$APP/Contents/MacOS/Vigil"
+lipo -create "${HELPERS[@]}" -output "$APP/Contents/Helpers/VigilBatteryHelper"
+chmod +x "$APP/Contents/MacOS/Vigil" "$APP/Contents/Helpers/VigilBatteryHelper"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --deep --sign "${SIGN_IDENTITY:--}" "$APP"
+codesign --force --sign "${SIGN_IDENTITY:--}" --identifier dev.rollando.vigil.battery "$APP/Contents/Helpers/VigilBatteryHelper"
+codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
 echo "Built $APP (signed with: ${SIGN_IDENTITY:-ad-hoc})"
 
 if [ "$CONFIG" = "release" ]; then

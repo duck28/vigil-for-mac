@@ -1,4 +1,5 @@
 import AppKit
+import BatteryPrivate
 import CoreGraphics
 import Darwin
 import IOKit
@@ -27,6 +28,50 @@ enum SystemMonitor {
                            onBattery: state == "Battery Power")
         }
         return nil
+    }
+
+    struct BatteryDetails: Equatable {
+        /// Percent of the design capacity, capped at 100 as in System Settings.
+        var health: Int?
+        var cycles: Int?
+        var temperature: Double?
+        /// Watts into the battery; negative while it discharges.
+        var batteryPower: Double?
+        /// Watts drawn from the adapter.
+        var adapterPower: Double?
+        var isCharging = false
+    }
+
+    static func batteryDetails() -> BatteryDetails? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        var properties: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let values = properties?.takeRetainedValue() as? [String: Any],
+              values["BatteryInstalled"] as? Bool != false else { return nil }
+        // macOS 27 moved the capacities into a nested dictionary.
+        let nested = values["BatteryData"] as? [String: Any] ?? [:]
+        func number(_ key: String) -> Int? { ((values[key] ?? nested[key]) as? NSNumber)?.intValue }
+
+        var details = BatteryDetails()
+        if let design = number("DesignCapacity"), design > 0,
+           let full = number("NominalChargeCapacity") ?? number("AppleRawMaxCapacity"), full > 0 {
+            details.health = min(100, Int((Double(full) / Double(design) * 100).rounded()))
+        }
+        details.cycles = number("CycleCount")
+        let sensors = ["TB0T", "TB1T", "TB2T"].compactMap { key -> Double? in
+            var value: Float = 0
+            return VGLSMCReadFloat(key, &value) && value > 0 && value < 100 ? Double(value) : nil
+        }
+        details.temperature = sensors.max() ?? number("Temperature").map { Double($0) / 100 }
+        if let millivolts = number("Voltage"), let milliamps = number("InstantAmperage") ?? number("Amperage") {
+            details.batteryPower = Double(millivolts) * Double(milliamps) / 1_000_000
+        }
+        var adapter: Float = 0
+        if VGLSMCReadFloat("PDTR", &adapter), adapter >= 0 { details.adapterPower = Double(adapter) }
+        details.isCharging = values["IsCharging"] as? Bool ?? false
+        return details
     }
 
     /// Use the system power source, since a battery can discharge with an adapter attached.
