@@ -1,5 +1,42 @@
 import SwiftUI
 
+// MARK: - Window
+
+/// Keeps the menu bar window as tall as its content. Apps linked against the macOS 14 SDK,
+/// like Vigil's builds, otherwise keep the old window height when the content changes on
+/// macOS 27, which leaves see-through margins above and below the panel.
+struct WindowHeightFitter: NSViewRepresentable {
+    let height: CGFloat
+
+    final class FitterView: NSView {
+        var height: CGFloat = 0
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            fit()
+        }
+
+        func fit() {
+            // Resizing during a SwiftUI layout pass isn't allowed, so wait for it to end.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window, height > 0 else { return }
+                var frame = window.frame
+                guard abs(frame.height - height) > 0.5 else { return }
+                frame.origin.y = frame.maxY - height // stay attached to the menu bar
+                frame.size.height = height
+                window.setFrame(frame, display: true)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> FitterView { FitterView() }
+
+    func updateNSView(_ view: FitterView, context: Context) {
+        view.height = height.rounded(.up) // windows only take whole points
+        view.fit()
+    }
+}
+
 // MARK: - Surfaces
 
 /// A soft, mode-adaptive card in the style of Control Center modules.

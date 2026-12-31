@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuPanel: View {
     @Environment(AppState.self) private var state
+    private let _height = State<CGFloat>(initialValue: 0)
 
     var body: some View {
         VStack(spacing: 10) {
@@ -22,6 +23,8 @@ struct MenuPanel: View {
         .padding(12)
         .frame(width: 340)
         .animation(.snappy(duration: 0.25), value: state.notice)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _height.wrappedValue = $0 }
+        .background(WindowHeightFitter(height: _height.wrappedValue))
         .onAppear { state.refreshRemoteAccess() }
     }
 }
